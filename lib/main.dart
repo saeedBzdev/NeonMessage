@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:ui' as ui;
@@ -19,6 +20,7 @@ void main() {
     statusBarColor: Colors.transparent,
     systemNavigationBarColor: Colors.transparent,
   ));
+  SmsBridge.init();
   runApp(const NeonMessageApp());
 }
 
@@ -63,6 +65,54 @@ class PermissionBridge {
 /// (preview host, role not granted yet), so the UI always works.
 class SmsBridge {
   static const _bridge = MethodChannel('neon_message/sms');
+
+  /// Fires whenever the Android SMS provider changes (new incoming text,
+  /// a sent text written to the Sent box, read flags...).
+  static final changes = StreamController<void>.broadcast();
+  static void init() {
+    _bridge.setMethodCallHandler((call) async {
+      if (call.method == 'smsChanged') changes.add(null);
+      return null;
+    });
+  }
+
+  static Future<List<Map<String, Object?>>> _list(String method,
+      [Map<String, Object?>? args]) async {
+    try {
+      final raw = await _bridge.invokeListMethod<Object?>(method, args);
+      if (raw == null) return const [];
+      return [
+        for (final item in raw)
+          if (item is Map) item.map((k, v) => MapEntry(k.toString(), v)),
+      ];
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
+  /// Every SMS of one conversation, oldest first.
+  static Future<List<Map<String, Object?>>> getMessages(
+          int threadId, String address) =>
+      _list('getMessages', {'threadId': threadId, 'address': address});
+
+  /// Phone contacts that have a number: {name, number}.
+  static Future<List<Map<String, Object?>>> getContacts() =>
+      _list('getContacts');
+
+  static Future<void> markRead(int threadId) async {
+    try {
+      await _bridge.invokeMethod('markRead', {'threadId': threadId});
+    } catch (_) {}
+  }
+
+  /// Permanently deletes matching SMS from the provider (default app only).
+  static Future<void> deleteSms(String address, String body) async {
+    try {
+      await _bridge.invokeMethod('deleteSms', {'address': address, 'body': body});
+    } catch (_) {}
+  }
 
   /// True when Neon Message currently holds the default SMS app role.
   static Future<bool> isDefaultSmsApp() async {
@@ -308,6 +358,7 @@ class AppSettings extends ChangeNotifier {
   String dateFormat = 'solar'; // solar (شمسی) | lunar (قمری) | gregorian
   int bubbleStyle = 0; // 0 glass, 1 solid, 2 outline, 3 gradient
   bool bubbleTail = true;
+  bool plainWhite = false; // plain white background instead of the glass wallpaper
   double bubbleRadius = 22;
   int lockScreenMode = 0; // 0 show all, 1 sender only, 2 hidden
   bool showNumberAtTop = true; // false: number inside the message area
@@ -389,6 +440,8 @@ class AppSettings extends ChangeNotifier {
     dateFormat = (m['dateFormat'] as String?) ?? dateFormat;
     bubbleStyle = (m['bubbleStyle'] as num?)?.toInt() ?? bubbleStyle;
     bubbleTail = (m['bubbleTail'] as bool?) ?? bubbleTail;
+    plainWhite = (m['plainWhite'] as bool?) ?? plainWhite;
+    kPlainWhite = plainWhite;
     bubbleRadius = (m['bubbleRadius'] as num?)?.toDouble() ?? bubbleRadius;
     lockScreenMode =
         (m['lockScreenMode'] as num?)?.toInt() ?? lockScreenMode;
@@ -492,6 +545,10 @@ class AppSettings extends ChangeNotifier {
   void setBubbleStyle(int v) =>
       _set('bubbleStyle', v, () => bubbleStyle = v);
   void setBubbleTail(bool v) => _set('bubbleTail', v, () => bubbleTail = v);
+  void setPlainWhite(bool v) => _set('plainWhite', v, () {
+        plainWhite = v;
+        kPlainWhite = v;
+      });
   void setBubbleRadius(double v) =>
       _set('bubbleRadius', v, () => bubbleRadius = v);
   void setLockScreenMode(int v) =>
@@ -615,6 +672,9 @@ class NeonStore extends ChangeNotifier {
   }
 
   void clear() {
+    for (final item in trash) {
+      SmsBridge.deleteSms(item.address, item.text);
+    }
     trash = [];
     _persist();
   }
@@ -671,9 +731,14 @@ class SmsMessage {
   final bool mine;
   final String time;
   final bool isMms;
+  final int date; // epoch millis, 0 when unknown
   DeliveryStatus? status; // outgoing messages only
   SmsMessage(this.text,
-      {this.mine = false, this.time = '', this.isMms = false, this.status});
+      {this.mine = false,
+      this.time = '',
+      this.isMms = false,
+      this.date = 0,
+      this.status});
 }
 
 class SmsThread {
@@ -687,9 +752,13 @@ class SmsThread {
   bool archived;
   bool muted;
   int unread;
+  int threadId; // Android provider thread_id, -1 for a new conversation
+  int lastDate;
   final List<SmsMessage> messages;
 
   SmsThread({
+    this.threadId = -1,
+    this.lastDate = 0,
     required this.id,
     required this.name,
     required this.address,
@@ -715,144 +784,23 @@ class SmsContact {
   const SmsContact(this.name, this.number, this.initials, this.avatarColors);
 }
 
-List<SmsContact> demoContacts() => const [
-      SmsContact('مامان', '09123450101', 'م',
-          [Color(0xFFFF9F0A), Color(0xFFFF375F)]),
-      SmsContact('بابا', '09123450102', 'ب',
-          [Color(0xFF0A84FF), Color(0xFF5E5CE6)]),
-      SmsContact('سارا محمدی', '09351234567', 'س',
-          [Color(0xFFFF375F), Color(0xFFBF5AF2)]),
-      SmsContact('رضا کریمی', '09129876543', 'ر',
-          [Color(0xFF30D158), Color(0xFF64D2FF)]),
-      SmsContact('علی رضایی', '09195550103', 'ع',
-          [Color(0xFF64D2FF), Color(0xFF0A84FF)]),
-      SmsContact('مریم احمدی', '09035550104', 'م',
-          [Color(0xFFBF5AF2), Color(0xFF5E5CE6)]),
-    ];
-
-List<SmsThread> demoThreads() => [
-      SmsThread(
-        id: 'bank-mellat',
-        name: 'بانک ملت',
-        address: '50006104',
-        initials: 'م',
-        avatarColors: const [Color(0xFFFF375F), Color(0xFFFF9F0A)],
-        category: SmsCategory.otp,
-        pinned: true,
-        unread: 1,
-        messages: [
-          SmsMessage(
-              'رمز پویا: 483920\nخرید اینترنتی به مبلغ ۲٬۴۵۰٬۰۰۰ ریال\nاعتبار: ۲ دقیقه. رمز را در اختیار دیگران قرار ندهید.',
-              time: '10:24'),
-        ],
-      ),
-      SmsThread(
-        id: 'mom',
-        name: 'مامان',
-        address: '09123450101',
-        initials: 'م',
-        avatarColors: const [Color(0xFFFF9F0A), Color(0xFFFF375F)],
-        pinned: true,
-        unread: 2,
-        messages: [
-          SmsMessage('پسرم رسیدی خونه؟', time: '09:41'),
-          SmsMessage('آره مامان، تازه رسیدم', mine: true, time: '09:42',
-              status: DeliveryStatus.delivered),
-          SmsMessage('شام بیا پیش ما، قرمه‌سبزی درست کردم', time: '09:43'),
-          SmsMessage('چشم، ساعت ۸ اونجام', mine: true, time: '09:44',
-              status: DeliveryStatus.delivered),
-          SmsMessage('دیر نکنی ها', time: '09:45'),
-        ],
-      ),
-      SmsThread(
-        id: 'post',
-        name: 'شرکت پست',
-        address: '1000',
-        initials: 'پ',
-        avatarColors: const [Color(0xFF0A84FF), Color(0xFF64D2FF)],
-        category: SmsCategory.service,
-        unread: 1,
-        messages: [
-          SmsMessage(
-              'مرسوله شما با کد رهگیری 10874563210 امروز تحویل مامور پست شد و تا پایان وقت اداری می‌رسد.',
-              time: '08:15'),
-        ],
-      ),
-      SmsThread(
-        id: 'mci',
-        name: 'همراه اول',
-        address: '09990',
-        initials: 'ه',
-        avatarColors: const [Color(0xFF64D2FF), Color(0xFF30D158)],
-        category: SmsCategory.service,
-        messages: [
-          SmsMessage(
-              'مشترک گرامی، ۸۰٪ از حجم بسته اینترنت شما مصرف شده است. برای خرید بسته جدید عدد ۱ را ارسال کنید.',
-              time: 'دیروز'),
-        ],
-      ),
-      SmsThread(
-        id: 'bank-melli',
-        name: 'بانک ملی ایران',
-        address: '30006030',
-        initials: 'م',
-        avatarColors: const [Color(0xFF30D158), Color(0xFF0A84FF)],
-        category: SmsCategory.otp,
-        messages: [
-          SmsMessage(
-              'رمز یکبارمصرف ورود: 715204\nاعتبار: ۵ دقیقه. بانک ملی هرگز رمز شما را درخواست نمی‌کند.',
-              time: 'دیروز'),
-        ],
-      ),
-      SmsThread(
-        id: 'number-only',
-        name: '',
-        address: '09123456789',
-        initials: '۰',
-        avatarColors: const [Color(0xFF5E5CE6), Color(0xFFBF5AF2)],
-        unread: 1,
-        messages: [
-          SmsMessage('سلام، فایل‌ها رو برات فرستادم. رسید دستت؟', time: 'دیروز'),
-        ],
-      ),
-      SmsThread(
-        id: 'reza',
-        name: 'رضا کریمی',
-        address: '09129876543',
-        initials: 'ر',
-        avatarColors: const [Color(0xFF30D158), Color(0xFF64D2FF)],
-        archived: true,
-        messages: [
-          SmsMessage('فردا ساعت ۱۰ جلسه داریم، دیر نکنی', time: 'دوشنبه'),
-          SmsMessage('حتماً، سر وقت میام', mine: true, time: 'دوشنبه',
-              status: DeliveryStatus.delivered),
-        ],
-      ),
-      SmsThread(
-        id: 'spam-shop',
-        name: '',
-        address: '5000123456',
-        initials: '!',
-        avatarColors: const [Color(0xFF8E8E93), Color(0xFF636366)],
-        category: SmsCategory.spam,
-        muted: true,
-        unread: 3,
-        messages: [
-          SmsMessage(
-              'جشنواره فروش! تا ۷۰٪ تخفیف فقط امروز. برای لغو عدد ۱۱ را ارسال کنید.',
-              time: 'دوشنبه'),
-        ],
-      ),
-    ];
 
 /// Best-effort category guess for real threads coming from the provider.
-SmsCategory guessCategory(String name, String body) {
-  final text = '$name $body';
-  if (text.contains('رمز') || text.toLowerCase().contains('otp')) {
+/// Nothing is ever guessed as spam: only the user marks spam.
+SmsCategory guessCategory(String name, String body, [String address = '']) {
+  final lower = body.toLowerCase();
+  if (body.contains('رمز') ||
+      body.contains('کد تایید') ||
+      body.contains('کد ورود') ||
+      lower.contains('otp') ||
+      lower.contains('code')) {
     return SmsCategory.otp;
   }
-  if (text.contains('تخفیف') || text.contains('لغو')) {
-    return SmsCategory.spam;
+  final digits = address.replaceAll(RegExp(r'[^0-9+]'), '');
+  final isMobile = RegExp(r'^(\+?98|0)?9\d{9}$').hasMatch(digits) ||
+      (digits.startsWith('+') && digits.length >= 11);
+  if (address.isNotEmpty && !isMobile && name.isEmpty) {
+    return SmsCategory.service;
   }
   return SmsCategory.personal;
 }
@@ -886,19 +834,86 @@ SmsThread threadFromMap(Map<String, Object?> m, int index, Strings t,
     [Color(0xFFFF9F0A), Color(0xFFFF375F)],
   ];
   final display = name.isNotEmpty ? name : address;
+  final threadId = (m['threadId'] as num?)?.toInt() ?? -1;
+  final date = (m['date'] as num?)?.toInt() ?? 0;
   return SmsThread(
-    id: 'real-$index-$address',
+    id: threadId > 0 ? 't$threadId' : 'thread-$address',
+    threadId: threadId,
+    lastDate: date,
     name: name,
     address: address,
     initials: display.isEmpty ? '؟' : display[0],
     avatarColors: palettes[index % palettes.length],
-    category: guessCategory(name, body),
+    category: guessCategory(name, body, address),
     unread: (m['unread'] as num?)?.toInt() ?? 0,
     messages: [
         SmsMessage(body,
+            mine: m['mine'] == true,
+            date: date,
             time: formatSmsDate(m['date'], t, dateFormat: dateFormat))
       ],
   );
+}
+
+/// Time label inside a conversation: HH:mm today, otherwise date + time.
+String messageTime(int millis, Strings t, String dateFormat) {
+  if (millis <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+  final hm = '${dt.hour.toString().padLeft(2, '0')}:'
+      '${dt.minute.toString().padLeft(2, '0')}';
+  final now = DateTime.now();
+  if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+    return hm;
+  }
+  return '${formatDateShort(dt, dateFormat, t.code)} $hm';
+}
+
+SmsMessage messageFromMap(Map<String, Object?> m, Strings t, String dateFormat) {
+  final date = (m['date'] as num?)?.toInt() ?? 0;
+  final mine = m['mine'] == true;
+  return SmsMessage('${m['body'] ?? ''}',
+      mine: mine,
+      date: date,
+      time: messageTime(date, t, dateFormat),
+      status: !mine
+          ? null
+          : switch ('${m['status']}') {
+              'failed' => DeliveryStatus.failed,
+              'sending' => DeliveryStatus.sending,
+              'delivered' => DeliveryStatus.delivered,
+              _ => DeliveryStatus.sent,
+            });
+}
+
+/// True when the user moved this message to Neon Message's trash.
+bool isTrashed(String address, SmsMessage m) {
+  for (final item in store.trash) {
+    if (item.address == address &&
+        item.text == m.text &&
+        item.mine == m.mine &&
+        (m.date == 0 || m.date <= item.deletedAt)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Contacts read from the phone (READ_CONTACTS). Filled by the shell.
+List<SmsContact> deviceContacts = [];
+
+SmsContact contactFromMap(Map<String, Object?> m, int index) {
+  const palettes = <List<Color>>[
+    [Color(0xFF0A84FF), Color(0xFF64D2FF)],
+    [Color(0xFFBF5AF2), Color(0xFFFF375F)],
+    [Color(0xFF30D158), Color(0xFF64D2FF)],
+    [Color(0xFFFF9F0A), Color(0xFFFF375F)],
+    [Color(0xFF5E5CE6), Color(0xFFBF5AF2)],
+  ];
+  final name = '${m['name'] ?? ''}'.trim();
+  final number = '${m['number'] ?? ''}'.trim();
+  final display = name.isNotEmpty ? name : number;
+  return SmsContact(display, number, display.isEmpty ? '?' : display.characters.first,
+      palettes[index % palettes.length]);
 }
 
 // ---------------------------------------------------------------------------
@@ -906,6 +921,9 @@ SmsThread threadFromMap(Map<String, Object?> m, int index, Strings t,
 // ---------------------------------------------------------------------------
 
 /// Vibrant gradient wallpaper that shows through every glass surface.
+/// Mirrors [AppSettings.plainWhite] for widgets that only get `dark`.
+bool kPlainWhite = false;
+
 class Wallpaper extends StatelessWidget {
   final bool dark;
   final Color accent;
@@ -913,6 +931,7 @@ class Wallpaper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kPlainWhite) return const ColoredBox(color: Colors.white);
     final colors = dark
         ? const [Color(0xFF0B1026), Color(0xFF1B1040), Color(0xFF062A3A)]
         : const [Color(0xFFDCEBFF), Color(0xFFF3E8FF), Color(0xFFFFE9F2)];
@@ -1424,7 +1443,7 @@ class _NeonMessageAppState extends State<NeonMessageApp> {
           debugShowCheckedModeBanner: false,
           theme: theme(Brightness.light),
           darkTheme: theme(Brightness.dark),
-          themeMode: settings.themeMode,
+          themeMode: settings.plainWhite ? ThemeMode.light : settings.themeMode,
           // ps/ku have no Material localizations; fall back to fa for
           // framework strings while UI strings stay Pashto/Sorani.
           locale: Locale(
@@ -1469,21 +1488,73 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   int tab = 0;
   bool _appUnlocked = false;
   bool _lockChecked = false;
-  List<SmsThread> threads = demoThreads();
-  final contacts = demoContacts();
-  bool usingRealThreads = false;
+  List<SmsThread> threads = [];
+  List<SmsContact> get contacts => deviceContacts;
+  StreamSubscription<void>? _changesSub;
+  Timer? _debounce;
 
   AppSettings get s => widget.settings;
 
   @override
   void initState() {
     super.initState();
-    _loadRealThreads();
+    WidgetsBinding.instance.addObserver(this);
+    _changesSub = SmsBridge.changes.stream.listen((_) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 400), _loadRealThreads);
+    });
     _checkAppLock();
+    _bootstrap();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _changesSub?.cancel();
+    _debounce?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reloadAll();
+  }
+
+  /// First run: ask to become the default SMS app (Android then grants the
+  /// SMS permissions), then contacts and notifications, then load data.
+  Future<void> _bootstrap() async {
+    await _reloadAll();
+    if (!await SmsBridge.isDefaultSmsApp()) {
+      await SmsBridge.requestDefaultSmsApp();
+    }
+    if (!await PermissionBridge.check('sms_read')) {
+      await PermissionBridge.request('sms_read');
+    }
+    if (!await PermissionBridge.check('contacts')) {
+      await PermissionBridge.request('contacts');
+    }
+    if (!await PermissionBridge.check('notifications')) {
+      await PermissionBridge.request('notifications');
+    }
+    await _reloadAll();
+  }
+
+  Future<void> _reloadAll() async {
+    await Future.wait([_loadRealThreads(), _loadContacts()]);
+  }
+
+  Future<void> _loadContacts() async {
+    final raw = await SmsBridge.getContacts();
+    if (!mounted) return;
+    setState(() {
+      deviceContacts = [
+        for (var i = 0; i < raw.length; i++) contactFromMap(raw[i], i),
+      ];
+    });
   }
 
   Future<void> _checkAppLock() async {
@@ -1503,13 +1574,29 @@ class _ShellState extends State<Shell> {
   /// list is empty (preview host / role not granted) demo data stays.
   Future<void> _loadRealThreads() async {
     final raw = await SmsBridge.getThreads();
-    if (!mounted || raw.isEmpty) return;
-    setState(() {
-      threads = [
-        for (var i = 0; i < raw.length; i++) threadFromMap(raw[i], i, s.t, dateFormat: s.dateFormat),
-      ];
-      usingRealThreads = true;
-    });
+    if (!mounted) return;
+    final old = {for (final th in threads) th.address: th};
+    final next = <SmsThread>[];
+    for (var i = 0; i < raw.length; i++) {
+      final th = threadFromMap(raw[i], i, s.t, dateFormat: s.dateFormat);
+      if (th.messages.isNotEmpty && isTrashed(th.address, th.last)) continue;
+      final prev = old[th.address];
+      if (prev != null) {
+        th.pinned = prev.pinned;
+        th.archived = prev.archived;
+        th.muted = prev.muted;
+      }
+      next.add(th);
+    }
+    // Keep brand-new conversations the user opened but has not texted yet.
+    for (final th in threads) {
+      if (th.threadId < 0 &&
+          th.messages.isEmpty &&
+          !next.any((n) => n.address == th.address)) {
+        next.add(th);
+      }
+    }
+    setState(() => threads = next);
   }
 
   Future<void> _openNewMessage() async {
@@ -1628,7 +1715,7 @@ class _ShellState extends State<Shell> {
                             settings: s,
                             threads: threads,
                             dark: dark,
-                            showDemoNote: !usingRealThreads),
+                            showDemoNote: false),
                         1 => ContactsPage(
                             settings: s,
                             threads: threads,
@@ -2715,14 +2802,8 @@ class _ConversationPageState extends State<ConversationPage> {
   List<SimCard> sims = const [];
   int selectedSimId = -1;
 
-  // Demo SIMs shown in previews / when the native list is empty, so the
-  // dual-SIM picker is visible. Real devices list real subscriptions.
-  static const _demoSims = [
-    SimCard(
-        subscriptionId: 1, slot: 0, carrier: 'همراه اول', displayName: 'SIM 1 · همراه اول'),
-    SimCard(
-        subscriptionId: 2, slot: 1, carrier: 'ایرانسل', displayName: 'SIM 2 · ایرانسل'),
-  ];
+  StreamSubscription<void>? _changesSub;
+  Timer? _debounce;
 
   AppSettings get s => widget.settings;
 
@@ -2733,13 +2814,51 @@ class _ConversationPageState extends State<ConversationPage> {
     controller.addListener(() => setState(() {})); // live counter
     selectedSimId = s.defaultSimId;
     _loadSims();
+    _loadMessages(scrollToEnd: true);
+    _changesSub = SmsBridge.changes.stream.listen((_) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 400), _loadMessages);
+    });
+  }
+
+  /// Reads the whole conversation from the Android SMS provider.
+  Future<void> _loadMessages({bool scrollToEnd = false}) async {
+    final th = widget.thread;
+    if (th.threadId < 0 && th.address.isEmpty) return;
+    final raw = await SmsBridge.getMessages(th.threadId, th.address);
+    if (!mounted || raw.isEmpty) return;
+    final loaded = [
+      for (final m in raw) messageFromMap(m, s.t, s.dateFormat),
+    ].where((m) => !isTrashed(th.address, m)).toList();
+    // Keep local bubbles that never reached the provider (failed sends).
+    final pending = th.messages.where((m) =>
+        m.mine &&
+        (m.status == DeliveryStatus.failed ||
+            m.status == DeliveryStatus.sending) &&
+        !loaded.any((l) => l.mine && l.text == m.text));
+    final atEnd = !scroll.hasClients ||
+        scroll.position.pixels >= scroll.position.maxScrollExtent - 80;
+    setState(() {
+      th.messages
+        ..clear()
+        ..addAll(loaded)
+        ..addAll(pending);
+    });
+    if (th.threadId > 0) SmsBridge.markRead(th.threadId);
+    if (scrollToEnd || atEnd) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (scroll.hasClients) {
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   Future<void> _loadSims() async {
     final real = await SmsBridge.getSims();
     if (!mounted) return;
     setState(() {
-      sims = real.isEmpty ? _demoSims : real;
+      sims = real;
       if (selectedSimId < 0 && sims.isNotEmpty) {
         selectedSimId = sims.first.subscriptionId;
       }
@@ -2755,6 +2874,8 @@ class _ConversationPageState extends State<ConversationPage> {
 
   @override
   void dispose() {
+    _changesSub?.cancel();
+    _debounce?.cancel();
     controller.dispose();
     scroll.dispose();
     super.dispose();
@@ -2787,6 +2908,7 @@ class _ConversationPageState extends State<ConversationPage> {
     final message = SmsMessage(text,
         mine: true,
         time: '$hh:$mm',
+        date: DateTime.now().millisecondsSinceEpoch,
         isMms: asMms,
         status: DeliveryStatus.sending);
     setState(() {
@@ -2811,14 +2933,10 @@ class _ConversationPageState extends State<ConversationPage> {
         asMms: asMms);
     if (!mounted) return;
     setState(() {
-      // Demo fallback: a false result also covers "native side absent /
-      // default role not held yet" in previews, so the bubble settles as
-      // Sent instead of Failed. A true result honours the delivery
-      // report setting: Delivered when reports are on, Sent otherwise.
-      message.status = ok && s.deliveryReports
-          ? DeliveryStatus.delivered
-          : DeliveryStatus.sent;
+      // Honest status: Sent once Android accepted it, Failed otherwise.
+      message.status = ok ? DeliveryStatus.sent : DeliveryStatus.failed;
     });
+    if (ok) _loadMessages();
   }
 
   String _statusText(SmsMessage m, Strings t) => switch (m.status) {
@@ -2959,7 +3077,7 @@ class _ConversationPageState extends State<ConversationPage> {
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 14, vertical: 5),
                                   child: Text(
-                                      '${t.today} · ${formatDate(DateTime.now(), s.dateFormat, t.code)}',
+                                      '${thread.messages.first.date > 0 ? formatDate(DateTime.fromMillisecondsSinceEpoch(thread.messages.first.date), s.dateFormat, t.code) : '${t.today} · ${formatDate(DateTime.now(), s.dateFormat, t.code)}'}',
                                       style: TextStyle(
                                           color: fg.withValues(alpha: 0.75),
                                           fontSize: 12,
@@ -3258,7 +3376,7 @@ class _ConversationPageState extends State<ConversationPage> {
 
   void _forward(SmsMessage m) {
     final t = s.t;
-    final contacts = demoContacts();
+    final contacts = deviceContacts;
     showGlassMenu(context, s, title: t.forward, items: [
       for (final c in contacts)
         (
@@ -4618,6 +4736,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _switchRow(Icons.turned_in_rounded, t.bubbleTail, fg, dark,
           s.bubbleTail, s.setBubbleTail, GlassPalette.pink),
       _divider(fg),
+      _switchRow(Icons.format_paint_rounded, t.plainWhite, fg, dark,
+          s.plainWhite, s.setPlainWhite, GlassPalette.blue),
+      _divider(fg),
       _sliderRow(Icons.rounded_corner_rounded, t.bubbleRadius, fg, dark,
           GlassPalette.pink, s.bubbleRadius, 8, 32, s.setBubbleRadius,
           '${s.bubbleRadius.round()}'),
@@ -5103,6 +5224,8 @@ class _TrashPageState extends State<TrashPage> {
                                                     body: t
                                                         .permanentDeleteConfirm);
                                             if (ok && mounted) {
+                                              SmsBridge.deleteSms(
+                                                  item.address, item.text);
                                               store.remove(item);
                                               setState(() {});
                                             }

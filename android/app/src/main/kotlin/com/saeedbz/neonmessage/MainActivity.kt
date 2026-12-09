@@ -9,6 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
@@ -62,6 +65,15 @@ class MainActivity : FlutterActivity() {
     private var pendingPermissionName: String? = null
     private var pendingRoleResult: MethodChannel.Result? = null
     private var pendingFontResult: MethodChannel.Result? = null
+    private var smsChannelRef: MethodChannel? = null
+    private var smsObserver: ContentObserver? = null
+
+    override fun onDestroy() {
+        smsObserver?.let { try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) {} }
+        smsObserver = null
+        smsChannelRef = null
+        super.onDestroy()
+    }
 
     // ------------------------------------------------------------------
     // Permissions
@@ -82,8 +94,6 @@ class MainActivity : FlutterActivity() {
                 null // Not a runtime permission before Android 13.
             }
         // Legacy names kept for backward compatibility.
-        "camera" -> Manifest.permission.CAMERA
-        "microphone" -> Manifest.permission.RECORD_AUDIO
         else -> null
     }
 
@@ -204,56 +214,56 @@ class MainActivity : FlutterActivity() {
         if (!hasPermission(Manifest.permission.READ_SMS)) return emptyList()
         return try {
             val canReadContacts = hasPermission(Manifest.permission.READ_CONTACTS)
-            val nameCache = HashMap<String, String>()
-            // address -> [latestBody, latestDate, unreadCount]
-            val latest = LinkedHashMap<String, ThreadAccumulator>()
-
-            val projection = arrayOf(
-                Telephony.Sms.Inbox.ADDRESS,
-                Telephony.Sms.Inbox.BODY,
-                Telephony.Sms.Inbox.DATE,
-                Telephony.Sms.Inbox.READ
-            )
+            val nameCache = HashMap<String, String?>()
+            val latest = LinkedHashMap<Long, ThreadAccumulator>()
             contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                projection,
-                null,
-                null,
-                "${Telephony.Sms.Inbox.DATE} DESC"
-            )?.use { cursor ->
-                val addressIdx = cursor.getColumnIndex(Telephony.Sms.Inbox.ADDRESS)
-                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.Inbox.BODY)
-                val dateIdx = cursor.getColumnIndex(Telephony.Sms.Inbox.DATE)
-                val readIdx = cursor.getColumnIndex(Telephony.Sms.Inbox.READ)
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS,
+                    Telephony.Sms.BODY, Telephony.Sms.DATE,
+                    Telephony.Sms.READ, Telephony.Sms.TYPE
+                ),
+                null, null, "${Telephony.Sms.DATE} DESC"
+            )?.use { c ->
+                val tI = c.getColumnIndex(Telephony.Sms.THREAD_ID)
+                val aI = c.getColumnIndex(Telephony.Sms.ADDRESS)
+                val bI = c.getColumnIndex(Telephony.Sms.BODY)
+                val dI = c.getColumnIndex(Telephony.Sms.DATE)
+                val rI = c.getColumnIndex(Telephony.Sms.READ)
+                val yI = c.getColumnIndex(Telephony.Sms.TYPE)
                 var scanned = 0
-                while (cursor.moveToNext() && scanned < MAX_SCAN_ROWS) {
+                while (c.moveToNext() && scanned < MAX_SCAN_ROWS) {
                     scanned++
-                    val address = cursor.getString(addressIdx) ?: continue
-                    val existing = latest[address]
-                    if (existing == null) {
+                    val threadId = c.getLong(tI)
+                    val type = c.getInt(yI)
+                    val unread = type == Telephony.Sms.MESSAGE_TYPE_INBOX && c.getInt(rI) == 0
+                    val acc = latest[threadId]
+                    if (acc == null) {
                         if (latest.size >= MAX_THREADS) continue
-                        latest[address] = ThreadAccumulator(
-                            body = cursor.getString(bodyIdx) ?: "",
-                            date = cursor.getLong(dateIdx),
-                            unread = if (cursor.getInt(readIdx) == 0) 1 else 0
+                        latest[threadId] = ThreadAccumulator(
+                            address = c.getString(aI) ?: "",
+                            body = c.getString(bI) ?: "",
+                            date = c.getLong(dI),
+                            mine = type != Telephony.Sms.MESSAGE_TYPE_INBOX,
+                            unread = if (unread) 1 else 0
                         )
-                    } else if (cursor.getInt(readIdx) == 0) {
-                        existing.unread++
+                    } else {
+                        if (unread) acc.unread++
+                        if (acc.address.isEmpty()) acc.address = c.getString(aI) ?: ""
                     }
                 }
-            } ?: return emptyList()
-
-            latest.map { (address, acc) ->
-                val name = if (canReadContacts) {
-                    nameCache.getOrPut(address) { lookupContactName(address) ?: address }
-                } else {
-                    address
-                }
+            }
+            latest.map { (threadId, acc) ->
+                val name = if (canReadContacts && acc.address.isNotEmpty()) {
+                    nameCache.getOrPut(acc.address) { lookupContactName(acc.address) }
+                } else null
                 mapOf<String, Any?>(
-                    "address" to address,
-                    "name" to name,
+                    "threadId" to threadId,
+                    "address" to acc.address,
+                    "name" to (name ?: ""),
                     "body" to acc.body,
                     "date" to acc.date,
+                    "mine" to acc.mine,
                     "unread" to acc.unread
                 )
             }
@@ -263,10 +273,133 @@ class MainActivity : FlutterActivity() {
     }
 
     private class ThreadAccumulator(
+        var address: String,
         val body: String,
         val date: Long,
+        val mine: Boolean,
         var unread: Int
     )
+
+    /** Every SMS of one conversation, oldest first (capped). */
+    private fun getMessages(threadId: Long, address: String?): List<Map<String, Any?>> {
+        if (!hasPermission(Manifest.permission.READ_SMS)) return emptyList()
+        return try {
+            val (sel, args) = if (threadId > 0) {
+                "${Telephony.Sms.THREAD_ID} = ?" to arrayOf(threadId.toString())
+            } else if (!address.isNullOrBlank()) {
+                "${Telephony.Sms.ADDRESS} = ?" to arrayOf(address)
+            } else return emptyList()
+            val out = ArrayList<Map<String, Any?>>()
+            contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(
+                    Telephony.Sms._ID, Telephony.Sms.BODY, Telephony.Sms.DATE,
+                    Telephony.Sms.TYPE, Telephony.Sms.STATUS
+                ),
+                sel, args, "${Telephony.Sms.DATE} DESC LIMIT $MAX_MESSAGES"
+            )?.use { c ->
+                val iI = c.getColumnIndex(Telephony.Sms._ID)
+                val bI = c.getColumnIndex(Telephony.Sms.BODY)
+                val dI = c.getColumnIndex(Telephony.Sms.DATE)
+                val yI = c.getColumnIndex(Telephony.Sms.TYPE)
+                val sI = c.getColumnIndex(Telephony.Sms.STATUS)
+                while (c.moveToNext()) {
+                    val type = c.getInt(yI)
+                    val status = when {
+                        type == Telephony.Sms.MESSAGE_TYPE_FAILED -> "failed"
+                        type == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
+                            type == Telephony.Sms.MESSAGE_TYPE_QUEUED -> "sending"
+                        sI >= 0 && c.getInt(sI) == Telephony.Sms.STATUS_COMPLETE -> "delivered"
+                        else -> "sent"
+                    }
+                    out.add(
+                        mapOf(
+                            "id" to c.getLong(iI),
+                            "body" to (c.getString(bI) ?: ""),
+                            "date" to c.getLong(dI),
+                            "mine" to (type != Telephony.Sms.MESSAGE_TYPE_INBOX),
+                            "status" to status
+                        )
+                    )
+                }
+            }
+            out.reverse()
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Mark a conversation read (default SMS app only). */
+    private fun markRead(threadId: Long): Boolean {
+        if (threadId <= 0 || !isDefaultSmsApp()) return false
+        return try {
+            val v = ContentValues().apply {
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+            }
+            contentResolver.update(
+                Telephony.Sms.CONTENT_URI, v,
+                "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.READ} = 0",
+                arrayOf(threadId.toString())
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Permanently delete SMS matching address + body (default SMS app only). */
+    private fun deleteSms(address: String?, body: String?): Boolean {
+        if (address.isNullOrBlank() || body == null || !isDefaultSmsApp()) return false
+        return try {
+            contentResolver.delete(
+                Telephony.Sms.CONTENT_URI,
+                "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.BODY} = ?",
+                arrayOf(address, body)
+            ) > 0
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Phone contacts with a number, sorted by name. */
+    private fun getContacts(): List<Map<String, Any?>> {
+        if (!hasPermission(Manifest.permission.READ_CONTACTS)) return emptyList()
+        return try {
+            val out = ArrayList<Map<String, Any?>>()
+            val seen = HashSet<String>()
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE LOCALIZED ASC"
+            )?.use { c ->
+                val nI = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val pI = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (c.moveToNext() && out.size < MAX_CONTACTS) {
+                    val number = c.getString(pI) ?: continue
+                    val name = c.getString(nI) ?: number
+                    val key = name + "|" + number.filter { it.isDigit() || it == '+' }
+                    if (!seen.add(key)) continue
+                    out.add(mapOf("name" to name, "number" to number))
+                }
+            }
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun runAsync(result: MethodChannel.Result, block: () -> Any?) {
+        Thread {
+            val value = try { block() } catch (e: Exception) { null }
+            runOnUiThread { result.success(value) }
+        }.start()
+    }
 
     /** Display name for a phone number via PhoneLookup, or null. */
     private fun lookupContactName(address: String): String? {
@@ -763,7 +896,21 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        MethodChannel(messenger, "neon_message/sms")
+        val smsChannel = MethodChannel(messenger, "neon_message/sms")
+        smsChannelRef = smsChannel
+        if (smsObserver == null) {
+            smsObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    try { smsChannelRef?.invokeMethod("smsChanged", null) } catch (e: Exception) {}
+                }
+            }
+            try {
+                contentResolver.registerContentObserver(
+                    Uri.parse("content://sms"), true, smsObserver!!
+                )
+            } catch (e: Exception) {}
+        }
+        smsChannel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isDefaultSmsApp" -> result.success(isDefaultSmsApp())
@@ -771,7 +918,20 @@ class MainActivity : FlutterActivity() {
                     // Provider queries can be slow on huge inboxes; they run
                     // on the platform thread here for simplicity (capped
                     // scan). Move to a background thread if it ever janks.
-                    "getThreads" -> result.success(getThreads())
+                    "getThreads" -> runAsync(result) { getThreads() }
+                    "getMessages" -> runAsync(result) {
+                        getMessages(
+                            (call.argument<Number>("threadId") ?: -1).toLong(),
+                            call.argument<String>("address")
+                        )
+                    }
+                    "getContacts" -> runAsync(result) { getContacts() }
+                    "deleteSms" -> runAsync(result) {
+                        deleteSms(call.argument<String>("address"), call.argument<String>("body"))
+                    }
+                    "markRead" -> runAsync(result) {
+                        markRead((call.argument<Number>("threadId") ?: -1).toLong())
+                    }
                     "getSims" -> result.success(getSims())
                     "getDefaultSim" -> result.success(getDefaultSim())
                     "openUrl" -> result.success(
@@ -813,8 +973,10 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_CODE_PERMISSION = 2601
         private const val REQUEST_CODE_ROLE_SMS = 2602
         private const val REQUEST_CODE_PICK_FONT = 2603
-        private const val MAX_THREADS = 100
-        private const val MAX_SCAN_ROWS = 5000
+        private const val MAX_THREADS = 500
+        private const val MAX_SCAN_ROWS = 20000
+        private const val MAX_MESSAGES = 2000
+        private const val MAX_CONTACTS = 5000
 
         /** Delivery-report broadcast; handled by DeliveryReceiver. */
         const val ACTION_SMS_DELIVERED =
@@ -822,8 +984,7 @@ class MainActivity : FlutterActivity() {
 
         private val KNOWN_PERMISSION_NAMES = setOf(
             "sms_read", "sms_send", "sms_receive",
-            "contacts", "notifications", "phone_state",
-            "camera", "microphone" // legacy, kept for backward compatibility
+            "contacts", "notifications", "phone_state"
         )
     }
 }

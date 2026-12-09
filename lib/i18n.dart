@@ -271,6 +271,8 @@ class Strings {
   String get bubbleSolid => _p('Solid', 'توپر', 'مصمت');
   String get bubbleOutline => _p('Outline', 'خطی', 'مخطط');
   String get bubbleTail => _p('Bubble tail', 'دم حباب', 'ذيل الفقاعة');
+  String get plainWhite =>
+      _p('Plain white background', 'پس‌زمینه سفید ساده', 'خلفية بيضاء بسيطة');
   String get bubbleRadius =>
       _p('Bubble corner radius', 'گردی گوشه حباب', 'استدارة زوايا الفقاعة');
 
