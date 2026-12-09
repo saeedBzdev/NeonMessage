@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:Vazirmatn;src:url(../assets/fonts/Vazirmatn-Regular.ttf)}
+@font-face{font-family:Vazirmatn;src:url(../assets/fonts/Vazirmatn-Bold.ttf);font-weight:700}
+@font-face{font-family:Vazirmatn;src:url(../assets/fonts/Vazirmatn-ExtraBold.ttf);font-weight:800}
+*{margin:0;padding:0;box-sizing:border-box;font-family:Vazirmatn,sans-serif}
+html,body{width:390px;height:844px;overflow:hidden}
+body{position:absolute;left:0;top:0;color:#1c1c1e}
+body.dark{color:#fff}
+.wall{position:absolute;inset:0;background:linear-gradient(135deg,#dceBff,#f3e8ff 55%,#ffe9f2)}
+.dark .wall{background:linear-gradient(135deg,#0b1026,#1b1040 55%,#062a3a)}
+.blob{position:absolute;border-radius:50%}
+.b1{width:340px;height:340px;left:-150px;top:-140px;background:radial-gradient(circle,rgba(10,132,255,.5),transparent 70%)}
+.b2{width:300px;height:300px;right:-130px;top:60px;background:radial-gradient(circle,rgba(191,90,242,.45),transparent 70%)}
+.b3{width:360px;height:360px;right:-120px;bottom:-140px;background:radial-gradient(circle,rgba(255,55,95,.4),transparent 70%)}
+.b4{width:280px;height:280px;left:-130px;bottom:90px;background:radial-gradient(circle,rgba(48,209,88,.35),transparent 70%)}
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(255,255,255,.42));backdrop-filter:blur(22px) saturate(1.5);border:1.1px solid rgba(255,255,255,.75);box-shadow:0 14px 32px rgba(30,20,80,.18),inset 0 1.5px 0 rgba(255,255,255,.95)}
+.dark .glass{background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.10));border-color:rgba(255,255,255,.32);box-shadow:0 14px 32px rgba(0,0,0,.5),inset 0 1.5px 0 rgba(255,255,255,.55)}
+.screen{position:relative;height:100%;padding:52px 16px 0;display:flex;flex-direction:column}
+.statusbar{position:absolute;top:0;left:0;right:0;height:44px;display:flex;justify-content:space-between;align-items:center;padding:6px 28px 0;font-weight:800;font-size:15px;direction:ltr;z-index:5}
+.dock{border-radius:999px;display:flex;align-items:center;gap:10px;padding:8px 10px}
+.avatar{border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;border:1.2px solid rgba(255,255,255,.75);flex:none;box-shadow:0 8px 18px rgba(0,0,0,.18)}
+/* Theme 5 pastel soft icon (default) */
+.gicon{position:relative;display:flex;align-items:center;justify-content:center;flex:none;border-radius:32%;border:1.2px solid rgba(255,255,255,.9);box-shadow:0 9px 18px var(--glow,rgba(10,132,255,.32)),inset 0 1.5px 0 rgba(255,255,255,.95)}
+.gicon::before{content:'';position:absolute;top:1.5px;left:14%;right:14%;height:42%;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.75),rgba(255,255,255,0));pointer-events:none}
+.gicon.round{border-radius:50%}
+.gicon.muted{opacity:.72}
+.gicon svg{width:58%;height:58%;position:relative;z-index:1}
+.title{font-size:19px;font-weight:800;line-height:1.25}
+.subtitle{font-size:12px;opacity:.65}
+.content{flex:1;padding-top:14px;overflow:hidden}
+.search{border-radius:999px;padding:10px 14px;display:flex;gap:8px;align-items:center}
+.chips{display:flex;gap:6px;margin:14px 0 16px}
+.chip{border-radius:999px;padding:5px 10px;font-size:12.5px;font-weight:700;display:flex;align-items:center;gap:5px;white-space:nowrap}
+.chip.sel{background:linear-gradient(90deg,#0a84ff,#0a84ffbf);color:#fff;box-shadow:0 8px 18px rgba(10,132,255,.4)}
+.seclabel{font-size:12.5px;font-weight:800;opacity:.6;margin:0 6px 8px}
+.card{border-radius:26px;padding:12px;display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.name{font-size:16px;font-weight:800}
+.last{font-size:13.5px;opacity:.62;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:215px}
+.time{font-size:12px;font-weight:700;opacity:.5;white-space:nowrap}
+.unread{background:linear-gradient(90deg,#0a84ff,#bf5af2);color:#fff;border-radius:999px;padding:1px 7px;font-size:11.5px;font-weight:800}
+.bottomdock{position:absolute;left:24px;right:24px;bottom:24px;border-radius:999px;padding:8px;display:flex;justify-content:space-around;align-items:center;z-index:4}
+.tab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 16px;border-radius:999px;font-size:11.5px;font-weight:600;opacity:.78;position:relative}
+.tab.sel{opacity:1;color:#0a84ff;font-weight:800;background:linear-gradient(180deg,rgba(255,255,255,.8),rgba(255,255,255,.48));border:1px solid rgba(255,255,255,.85);box-shadow:0 8px 18px rgba(10,132,255,.35),inset 0 1.5px 0 #fff}
+.dark .tab.sel{background:linear-gradient(180deg,rgba(255,255,255,.32),rgba(255,255,255,.15));border-color:rgba(255,255,255,.45)}
+.tab .cnt{position:absolute;top:-5px;inset-inline-end:2px;background:#ff375f;color:#fff;border:1.4px solid #fff;border-radius:999px;font-size:10.5px;font-weight:800;padding:0 6px}
+.homebar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:99px;background:rgba(0,0,0,.75);z-index:6}
+.dark .homebar{background:rgba(255,255,255,.85)}
+.day{align-self:center;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:700}
+.msgs{flex:1;display:flex;flex-direction:column;gap:10px;padding:16px 2px 120px;overflow:hidden}
+.bubble{max-width:78%;padding:11px 15px;border-radius:24px;font-size:15px;line-height:1.6}
+.bubble.in{align-self:flex-start;border-bottom-left-radius:8px}
+.bubble.out{align-self:flex-end;border-bottom-right-radius:8px;background:linear-gradient(135deg,#0a84ff,#bf5af2);color:#fff;border:1px solid rgba(255,255,255,.5);box-shadow:0 10px 22px rgba(10,132,255,.35)}
+.meta{font-size:11px;opacity:.65;margin-top:4px}
+.smart{color:#0a84ff;font-weight:800;text-decoration:underline;text-decoration-color:rgba(10,132,255,.5)}
+.out .smart{color:#ffe29a;text-decoration-color:rgba(255,226,154,.6)}
+.composer{position:absolute;left:16px;right:16px;bottom:26px;border-radius:999px;padding:7px;display:flex;align-items:center;gap:8px;z-index:4}
+.simchip{position:absolute;left:30px;right:30px;bottom:92px;display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;opacity:.85;z-index:4}
+.simchip .pill{border-radius:999px;padding:3px 10px}
+.menu{position:absolute;left:16px;right:16px;bottom:118px;border-radius:32px;padding:14px;z-index:7}
+.menu h3{font-size:16px;font-weight:800;margin:2px 8px 8px}
+.mi{display:flex;align-items:center;gap:12px;padding:9px 8px;font-size:15px;font-weight:700}
+.mi.red{color:#ff375f}
+.setcard{border-radius:28px;padding:6px 16px;margin-bottom:12px}
+.setrow{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(120,120,160,.18)}
+.setrow:last-child{border-bottom:none}
+.setlabel{flex:1;font-size:15px;font-weight:700}
+.setsub{font-size:12px;opacity:.6;font-weight:400}
+.switch{width:52px;height:32px;border-radius:999px;background:rgba(120,120,140,.35);position:relative;flex:none}
+.switch::after{content:'';position:absolute;top:2px;inset-inline-start:2px;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.switch.on{background:#0a84ff}.switch.on::after{inset-inline-start:22px}
+.seg{display:flex;border-radius:999px;padding:3px;gap:2px;background:rgba(120,120,160,.16)}
+.seg div{padding:5px 11px;border-radius:999px;font-size:12.5px;font-weight:700;opacity:.75;white-space:nowrap}
+.seg div.sel{background:linear-gradient(90deg,#0a84ff,#bf5af2);color:#fff;opacity:1}
+.val{border-radius:999px;padding:5px 11px;font-size:12.5px;font-weight:800}
+.slider{height:6px;border-radius:99px;background:rgba(120,120,160,.3);position:relative;margin:12px 2px 6px}
+.slider i{position:absolute;inset-inline-start:0;top:0;bottom:0;border-radius:99px;background:#0a84ff}
+.slider b{position:absolute;top:50%;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.3);transform:translate(50%,-50%)}
+.themes{display:flex;justify-content:space-between;padding:6px 0 2px}
+.theme{display:flex;flex-direction:column;align-items:center;gap:5px;width:60px}
+.theme .box{padding:4px;border-radius:18px;border:2.2px solid transparent}
+.theme.sel .box{border-color:#0a84ff}
+.theme span{font-size:10px;font-weight:700;opacity:.65;text-align:center;line-height:1.3}
+.theme.sel span{opacity:1}
+.btn{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:9px 16px;font-size:14px;font-weight:800;color:#fff;background:linear-gradient(90deg,#0a84ff,#bf5af2);box-shadow:0 8px 18px rgba(10,132,255,.35)}
+.btn.ghost{background:transparent;color:#ff375f;border:1.5px solid rgba(255,55,95,.6);box-shadow:none}
+.pinwrap{flex:1;display:flex;flex-direction:column;align-items:center;padding-top:70px}
+.dots{display:flex;gap:12px;margin:24px 0}
+.dots i{width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.7)}
+.dots i.on{background:#0a84ff}
+.keys{direction:ltr;display:grid;grid-template-columns:repeat(3,1fr);gap:14px;width:280px;margin-top:auto;margin-bottom:44px}
+.key{height:62px;border-radius:999px;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800}
+</style></head>
+<body>
+<div class="wall"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div></div>
+<div class="statusbar"><span>9:41</span><span>5G ▂▄▆</span></div>
+<div id="app"></div>
+<div class="homebar"></div>
+<script>
+const P={
+search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+edit:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/>',
+sms:'<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/>',
+contacts:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 5-6 8-6s6.5 2 8 6"/>',
+settings:'<path d="M5 7h9M18 7h1M5 12h3M12 12h7M5 17h11M20 17h-1"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/>',
+inbox:'<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h6l1.5 2h3L15 13h6"/>',
+unread:'<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 7l9 6 9-6"/>',
+key:'<circle cx="8" cy="15" r="4.5"/><path d="M11.5 11.5L20 3M16 7l3 3"/>',
+shield:'<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
+pin:'<path d="M9 4h6l-1 7 3 3H7l3-3z"/><path d="M12 14v7"/>',
+back:'<path d="M9 5l7 7-7 7"/>',
+call:'<path d="M5 4h4l2 5-2.5 1.5a12 12 0 005 5L15 13l5 2v4a2 2 0 01-2 2A17 17 0 013 6a2 2 0 012-2z"/>',
+dots:'<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
+plus:'<path d="M12 5v14M5 12h14"/>',
+send:'<path d="M19 12H5M11 6l-6 6 6 6"/>',
+copy:'<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 012-2h9"/>',
+select:'<path d="M5 4v16M5 4h4M5 20h4M12 7h7M12 12h7M12 17h5"/>',
+forward:'<path d="M13 5l7 7-7 7M20 12H9a5 5 0 00-5 5v2"/>',
+trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+forever:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/><path d="M10 11l4 4M14 11l-4 4"/>',
+restore:'<path d="M4 10a8 8 0 111 6"/><path d="M4 4v6h6"/>',
+lock:'<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+apps:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
+font:'<path d="M5 20L12 4l7 16M7.5 14h9"/>',
+cal:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+bubble:'<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/>',
+color:'<path d="M12 3a9 9 0 100 18c1.5 0 2-1 2-2s-.5-1.5.5-2.5S21 15 21 11a9 9 0 00-9-8z"/><path d="M7.5 10h.01M12 7.5h.01M16.5 10h.01"/>',
+enter:'<path d="M20 5v6a3 3 0 01-3 3H5M9 10l-4 4 4 4"/>',
+sound:'<path d="M4 10v4h3l5 4V6l-5 4z"/><path d="M15.5 9.5a4 4 0 010 5M18 7a7.5 7.5 0 010 10"/>',
+check:'<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+counter:'<path d="M5 6h14M5 12h14M5 18h8"/>',
+sim:'<path d="M7 3h7l4 4v14H7z"/><rect x="10" y="13" width="5" height="6" rx="1"/>',
+group:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.8-5 6.5-5s5.5 1.5 6.5 5M16 5a3.5 3.5 0 010 7M17.5 15.3c2 .7 3.5 2.2 4 4.7"/>',
+block:'<circle cx="12" cy="12" r="9"/><path d="M5.5 5.5l13 13"/>',
+};
+function icon(name,size,bg,fg,glow,round,muted,extra){
+ return `<div class="gicon ${round?'round':''} ${muted?'muted':''}" style="width:${size}px;height:${size}px;background:${bg};--glow:${glow};${extra||''}"><svg viewBox="0 0 24 24" fill="none" stroke="${fg}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${P[name]}</svg></div>`;
+}
+// pastel soft (theme 5 default)
+const PASTEL={
+ blue:['linear-gradient(135deg,#a8d8ff,#8fc4ff)','#0a5cff','rgba(10,132,255,.35)'],
+ cyan:['linear-gradient(135deg,#b8ecff,#9fe0f5)','#0a7ea4','rgba(48,176,199,.35)'],
+ violet:['linear-gradient(135deg,#ecc9ff,#dda8ff)','#8e2de2','rgba(191,90,242,.35)'],
+ pink:['linear-gradient(135deg,#ffc2d1,#ffa8c0)','#e91e63','rgba(255,55,95,.35)'],
+ red:['linear-gradient(135deg,#ffc4c0,#ffa8a3)','#e02424','rgba(255,59,48,.35)'],
+ orange:['linear-gradient(135deg,#ffd9a8,#ffc98a)','#e67e00','rgba(255,149,0,.35)'],
+ amber:['linear-gradient(135deg,#fff0a8,#ffe58a)','#b8860b','rgba(255,159,10,.35)'],
+ green:['linear-gradient(135deg,#b8f5c8,#93ecb0)','#128a3e','rgba(40,205,65,.35)'],
+ slate:['linear-gradient(135deg,#e2e2e8,#cfcfd8)','#48484f','rgba(99,99,102,.3)'],
+ indigo:['linear-gradient(135deg,#c9c8ff,#b3b1ff)','#3f3fd1','rgba(94,92,230,.35)'],
+};
+function gi(name,size,color,round,muted){const c=PASTEL[color];return icon(name,size,c[0],c[1],c[2],round,muted);}
+function topDock(title,sub){
+ return `<div class="dock glass"><div class="avatar" style="width:42px;height:42px;background:linear-gradient(135deg,#0a84ff,#bf5af2);font-size:18px">ن</div>
+ <div style="flex:1"><div class="title">${title}</div><div class="subtitle">${sub}</div></div>
+ ${gi('search',42,'cyan',true)}${gi('edit',42,'violet',true)}</div>`;
+}
+function bottomDock(sel){
+ const tabs=[['sms','پیام‌ها','blue','۷'],['contacts','مخاطب‌ها','orange',''],['settings','تنظیمات','slate','']];
+ return `<div class="bottomdock glass">${tabs.map((t,i)=>`<div class="tab ${i===sel?'sel':''}">${gi(t[0],36,t[2],false,i!==sel)}<span>${t[1]}</span>${t[3]?`<span class="cnt">${t[3]}</span>`:''}</div>`).join('')}</div>`;
+}
+function row(name,sub,time,unread,av,colors,pinned){
+ return `<div class="card glass"><div class="avatar" style="width:54px;height:54px;background:linear-gradient(135deg,${colors});font-size:22px">${av}</div>
+ <div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:6px"><span class="name" style="flex:1">${name}</span>${pinned?gi('pin',20,'pink'):''}<span class="time" style="${unread?'color:#0a84ff;opacity:1':''}">${time}</span></div>
+ <div style="display:flex;align-items:center;gap:8px;margin-top:3px"><span class="last" style="flex:1">${sub}</span>${unread?`<span class="unread">${unread}</span>`:''}</div></div></div>`;
+}
+function setRow(ic,color,label,sub,right){
+ return `<div class="setrow">${gi(ic,36,color)}<div class="setlabel">${label}${sub?`<div class="setsub">${sub}</div>`:''}</div>${right||''}</div>`;
+}
+const sw=on=>`<div class="switch ${on?'on':''}"></div>`;
+const seg=(items,sel)=>`<div class="seg">${items.map((x,i)=>`<div class="${i===sel?'sel':''}">${x}</div>`).join('')}</div>`;
+const screen=new URLSearchParams(location.search).get('s')||'1';
+let html='';
+if(screen==='1'){
+ html=`<div class="screen">${topDock('پیام‌ها','نئون مسیج · پیامک')}<div class="content">
+ <div class="search glass">${gi('search',30,'cyan')}<span style="opacity:.55">جستجوی پیامک</span></div>
+ <div class="chips"><div class="chip sel glass">${gi('inbox',24,'blue')}همه</div><div class="chip glass">${gi('unread',24,'pink')}خوانده‌نشده</div><div class="chip glass">${gi('key',24,'amber')}رمزها</div><div class="chip glass">${gi('shield',24,'red')}اسپم</div></div>
+ <div class="seclabel">سنجاق‌شده</div>
+ ${row('بانک ملت','رمز پویا: 483920 — اعتبار ۲ دقیقه','۱۰:۲۴','۱','م','#ff375f,#ff9f0a',1)}
+ ${row('مامان','دیر نکنی ها','۰۹:۴۵','۲','م','#ff9f0a,#ff375f',1)}
+ ${row('شرکت پست','مرسوله شما امروز تحویل مامور پست شد','۰۸:۱۵','۱','پ','#0a84ff,#64d2ff')}
+ ${row('همراه اول','۸۰٪ از حجم بسته اینترنت شما مصرف شده','دیروز','','ه','#64d2ff,#30d158')}
+ ${row('09123456789','سلام، فایل‌ها رو برات فرستادم','دیروز','۱','۰','#5e5ce6,#bf5af2')}
+ </div></div>${bottomDock(0)}`;
+}
+if(screen==='2'){
+ document.body.classList.add('dark');
+ html=`<div class="screen"><div class="dock glass">${gi('back',42,'indigo',true)}
+ <div class="avatar" style="width:42px;height:42px;background:linear-gradient(135deg,#ff375f,#ff9f0a);font-size:18px">م</div>
+ <div style="flex:1"><div class="title" style="font-size:16.5px">بانک ملت</div><div class="subtitle">50006104</div></div>
+ ${gi('call',42,'green',true)}${gi('dots',42,'violet',true)}</div>
+ <div class="msgs"><div class="day glass">امروز · ۱۸ آذر ۱۴۰۵</div>
+ <div class="bubble in glass">رمز پویا: <span class="smart">483920</span><br>خرید اینترنتی به مبلغ ۲٬۴۵۰٬۰۰۰ ریال<br>اعتبار: ۲ دقیقه. رمز را در اختیار دیگران قرار ندهید.<div class="meta">SMS · 10:24</div></div>
+ <div class="bubble in glass">برای پیگیری با شماره <span class="smart">09123456789</span> تماس بگیرید یا به <span class="smart">bankmellat.ir</span> مراجعه کنید.<div class="meta">SMS · 10:25</div></div>
+ <div class="bubble out">ممنون، انجام شد<div class="meta">SMS · 10:26 · تحویل داده شد</div></div>
+ </div></div>
+ <div class="menu glass"><h3>بانک ملت</h3>
+ <div class="mi">${gi('copy',36,'blue')}کپی</div>
+ <div class="mi">${gi('select',36,'cyan')}انتخاب بخشی از متن</div>
+ <div class="mi">${gi('forward',36,'violet')}بازارسال</div>
+ <div class="mi">${gi('trash',36,'orange')}حذف (زباله‌دان)</div>
+ <div class="mi red">${gi('forever',36,'red')}حذف همیشگی</div></div>
+ <div class="simchip"><span>SMS</span><span class="pill glass">SIM 1 · همراه اول</span><span>۰/۷۰ · ۰ بخش</span></div>
+ <div class="composer glass">${gi('plus',40,'orange',true)}<div style="flex:1;opacity:.5;padding:0 6px">پیامک…</div>${icon('send',44,'linear-gradient(135deg,#0a84ff,#bf5af2)','#fff','rgba(10,132,255,.45)',true)}</div>`;
+}
+if(screen==='3'){
+ const themes=[
+  ['شیشه مایع','linear-gradient(135deg,#32ade6,#0a84ff)','#fff','rgba(10,132,255,.5)',''],
+  ['فروستد','linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.55))','#0a5cff','rgba(0,0,0,.18)','border-radius:50%'],
+  ['نئون','#0b1026','#64d2ff','rgba(100,210,255,.7)','border:1.6px solid #64d2ff'],
+  ['شیشه شفاف','linear-gradient(135deg,rgba(255,255,255,.45),rgba(255,255,255,.18))','#fff','rgba(0,0,0,.2)','border-radius:50%'],
+  ['پاستلی نرم','linear-gradient(135deg,#a8d8ff,#8fc4ff)','#0a5cff','rgba(10,132,255,.35)',''],
+ ];
+ html=`<div class="screen">${topDock('تنظیمات','نئون مسیج')}<div class="content">
+ <div class="seclabel">شخصی‌سازی</div>
+ <div class="setcard glass">
+  <div style="padding:12px 0 4px"><div style="display:flex;gap:12px;align-items:center">${gi('apps',36,'violet')}<span class="setlabel">تم آیکون‌ها</span></div>
+  <div class="themes">${themes.map((t,i)=>`<div class="theme ${i===4?'sel':''}"><div class="box">${icon('sms',44,t[1],t[2],t[3],false,false,t[4])}</div><span>${t[0]}</span></div>`).join('')}</div></div>
+  ${setRow('settings','cyan','اندازه آیکون','','<span style="color:#0a84ff;font-weight:800">۱۰۰٪</span>')}
+  <div class="slider"><i style="width:40%"></i><b style="inset-inline-start:40%"></b></div>
+  ${setRow('font','indigo','فونت','','<span class="val glass">وزیرمتن</span>')}
+  ${setRow('font','blue','فونت شخصی','انتخاب فایل فونت از گوشی','<span class="val glass">انتخاب…</span>')}
+  ${setRow('counter','blue','اندازه فونت','','<span style="color:#0a84ff;font-weight:800">۱۰۰٪</span>')}
+  <div class="slider"><i style="width:30%"></i><b style="inset-inline-start:30%"></b></div>
+  ${setRow('cal','orange','فرمت تاریخ','۱۸ آذر ۱۴۰۵',seg(['شمسی','قمری','میلادی'],0))}
+  ${setRow('bubble','pink','استایل حباب پیام','',seg(['شیشه‌ای','ساده','خطی'],0))}
+  ${setRow('lock','slate','نمایش در صفحه قفل','',seg(['همه','فرستنده','پنهان'],0))}
+  ${setRow('color','red','رنگ متن','','<span style="display:flex;gap:7px"><i style="width:26px;height:26px;border-radius:50%;background:#1c1c1e;border:2px solid #fff"></i><i style="width:26px;height:26px;border-radius:50%;background:#0a84ff;border:2px solid #fff"></i><i style="width:26px;height:26px;border-radius:50%;background:#bf5af2;border:2px solid #fff"></i><i style="width:26px;height:26px;border-radius:50%;background:#ff375f;border:2px solid #fff"></i></span>')}
+ </div></div></div>${bottomDock(2)}`;
+}
+if(screen==='4'){
+ document.body.classList.add('dark');
+ html=`<div class="screen">${topDock('تنظیمات','نئون مسیج')}<div class="content">
+ <div class="seclabel">تنظیمات ارسال پیام</div>
+ <div class="setcard glass">
+  ${setRow('enter','cyan','ارسال پیام با کلید اینتر','',sw(0))}
+  ${setRow('sound','orange','صدا هنگام ارسال پیام','',sw(1))}
+  ${setRow('check','green','گزارش تحویل پیام','',sw(1))}
+  ${setRow('counter','blue','شمارشگر نویسه‌ها هنگام نوشتن','',sw(1))}
+  ${setRow('font','violet','حذف نشانه‌های حروف لاتین هنگام ارسال','é → e',sw(0))}
+  ${setRow('bubble','pink','پیام‌های طولانی در قالب فرا پیام (MMS)','',sw(0))}
+  ${setRow('group','indigo','پیام گروهی در قالب فرا پیام (MMS)','',sw(1))}
+  ${setRow('sim','green','سیم‌کارت ارسال','انتخاب سیم‌کارت موقع ارسال','<span class="val glass">SIM 1 · همراه اول</span>')}
+ </div>
+ <div class="seclabel">پیامک‌رسانی</div>
+ <div class="setcard glass">
+  ${setRow('block','red','مخاطب‌های مسدودشده','','<span class="val glass">۱</span>')}
+  ${setRow('trash','orange','زباله‌دان','پیام‌های حذف‌شده','<span class="val glass">۳</span>')}
+  ${setRow('lock','indigo','قفل برنامه با رمز','',sw(1))}
+ </div></div></div>${bottomDock(2)}`;
+}
+if(screen==='5'){
+ html=`<div class="screen"><div class="dock glass">${gi('back',42,'indigo',true)}
+ <div style="flex:1" class="title">زباله‌دان</div>${gi('trash',42,'red',true)}</div>
+ <div class="content">
+ ${[['بانک ملی ایران','رمز یکبارمصرف ورود: 715204 — اعتبار ۵ دقیقه'],['رضا کریمی','فردا ساعت ۱۰ جلسه داریم، دیر نکنی'],['5000123456','جشنواره فروش! تا ۷۰٪ تخفیف فقط امروز']].map(x=>`
+ <div class="card glass" style="display:block"><div class="name">${x[0]}</div>
+ <div style="opacity:.72;font-size:13.5px;margin:5px 0 12px;line-height:1.6">${x[1]}</div>
+ <div style="display:flex;gap:10px"><span class="btn">↩ بازیابی</span><span class="btn ghost">حذف همیشگی</span></div></div>`).join('')}
+ <div style="text-align:center;opacity:.6;font-size:12.5px;margin-top:8px">پیام‌های حذف‌شده اینجا می‌مانند تا بازیابی یا برای همیشه حذف شوند</div>
+ </div></div>${bottomDock(2)}`;
+}
+if(screen==='6'){
+ document.body.classList.add('dark');
+ html=`<div class="screen"><div class="pinwrap">
+ ${icon('lock',78,'linear-gradient(135deg,#a8d8ff,#dda8ff)','#5e3fd1','rgba(191,90,242,.45)')}
+ <div style="font-size:20px;font-weight:800;margin-top:18px">نئون مسیج</div>
+ <div style="opacity:.7;font-size:14px;font-weight:700;margin-top:6px">رمز را وارد کن</div>
+ <div class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>
+ <div class="keys">${['1','2','3','4','5','6','7','8','9','','0','⌫'].map(k=>k?`<div class="key glass">${k}</div>`:'<div></div>').join('')}</div>
+ </div></div>`;
+}
+document.getElementById('app').innerHTML=html;
+</script>
+</body></html>

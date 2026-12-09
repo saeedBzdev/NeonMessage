@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Glass chat bubble -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.92"
+        android:pathData="M54,26 C38,26 25,37 25,50.5 C25,64 38,75 54,75 C58.5,75 62.8,74.1 66.6,72.5 L83,82 L79.5,64.8 C83.6,60.8 86,55.9 86,50.5 C86,37 72.5,26 54,26 Z"/>
+    <path android:fillColor="#0A84FF" android:pathData="M40,50.5 m-4.5,0 a4.5,4.5 0,1 1,9 0 a4.5,4.5 0,1 1,-9 0"/>
+    <path android:fillColor="#BF5AF2" android:pathData="M54,50.5 m-4.5,0 a4.5,4.5 0,1 1,9 0 a4.5,4.5 0,1 1,-9 0"/>
+    <path android:fillColor="#FF375F" android:pathData="M68,50.5 m-4.5,0 a4.5,4.5 0,1 1,9 0 a4.5,4.5 0,1 1,-9 0"/>
+</vector>

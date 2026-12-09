@@ -1,0 +1,133 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Neon Message is a replacement for the stock Android Messages app
+         (default SMS app). The SMS/MMS permissions below are what Android
+         requires for that role; READ_SMS / SEND_SMS / RECEIVE_SMS /
+         READ_CONTACTS / POST_NOTIFICATIONS are runtime permissions asked
+         from the glass permission sheet through the Kotlin MethodChannel
+         (MainActivity.kt). WRITE_SMS is only ever granted to the default
+         SMS app, but must be declared. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
+    <uses-permission android:name="android.permission.WRITE_SMS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Listing SIM cards (SubscriptionManager) for dual-SIM sending;
+         runtime permission, requested as "phone_state" through the
+         permissions MethodChannel. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Legacy permissions kept for backward compatibility. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <application
+        android:label="Neon Message"
+        android:name="${applicationName}"
+        android:icon="@mipmap/ic_launcher"
+        android:supportsRtl="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+              android:name="io.flutter.embedding.android.NormalTheme"
+              android:resource="@style/NormalTheme"
+              />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+
+        <!-- ACTION_SENDTO sms:/smsto: (and mms:/mmsto:) links. Required for
+             default-SMS eligibility; forwards to MainActivity. MainActivity
+             itself deliberately does not declare SENDTO, so sms: links land
+             here and get normalised into compose extras. -->
+        <activity
+            android:name=".ComposeSmsActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </activity>
+
+        <!-- Incoming SMS. Only the default SMS app receives SMS_DELIVER;
+             BROADCAST_SMS ensures only the system can send it to us. -->
+        <receiver
+            android:name=".SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Incoming MMS (WAP push). Only the default SMS app receives
+             WAP_PUSH_DELIVER; BROADCAST_WAP_PUSH ensures only the system
+             can send it to us. Handler is currently a stub (see
+             MmsReceiver.kt). -->
+        <receiver
+            android:name=".MmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_WAP_PUSH">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
+                <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+
+        <!-- SMS delivery reports. Fired only by our own PendingIntent
+             (created in MainActivity when delivery reports are on), hence
+             exported=false. Handler is currently a logging skeleton (see
+             DeliveryReceiver.kt). -->
+        <receiver
+            android:name=".DeliveryReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.saeedbz.neonmessage.SMS_DELIVERED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Quick-response ("respond via message") sends from other apps,
+             e.g. reject-call-with-message. Required for default-SMS
+             eligibility. -->
+        <service
+            android:name=".HeadlessSmsSendService"
+            android:exported="true"
+            android:permission="android.permission.SEND_RESPOND_VIA_MESSAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.RESPOND_VIA_MESSAGE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="sms" />
+                <data android:scheme="smsto" />
+                <data android:scheme="mms" />
+                <data android:scheme="mmsto" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="flutterEmbedding"
+            android:value="2" />
+    </application>
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+    </queries>
+</manifest>
