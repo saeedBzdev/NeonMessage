@@ -78,7 +78,7 @@ class HeadlessSmsSendService : Service() {
         }
 
         // Only the default SMS app may write to the provider; best effort.
-        if (Telephony.Sms.getDefaultSmsPackage(this) == packageName) {
+        if (SmsRole.isDefault(this)) {
             try {
                 val values = ContentValues().apply {
                     put(Telephony.Sms.Sent.ADDRESS, address)

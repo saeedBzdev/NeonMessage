@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider roots: picked/captured attachments and outgoing MMS PDUs
+     (both under cacheDir). -->
+<paths>
+    <cache-path name="attachments" path="attachments/" />
+    <cache-path name="mms" path="mms/" />
+</paths>

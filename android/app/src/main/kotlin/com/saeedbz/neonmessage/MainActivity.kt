@@ -2,6 +2,9 @@ package com.saeedbz.neonmessage
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.ContentValues
@@ -68,11 +71,40 @@ class MainActivity : FlutterActivity() {
     private var smsChannelRef: MethodChannel? = null
     private var pendingWallpaperResult: MethodChannel.Result? = null
     private var smsObserver: ContentObserver? = null
+    private var pendingAttachResult: MethodChannel.Result? = null
+    private var pendingCompose: Map<String, Any?>? = null
+    private var pendingPhotoResult: MethodChannel.Result? = null
+    private var pendingPhotoFile: File? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureCompose(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (captureCompose(intent)) {
+            try { smsChannelRef?.invokeMethod("composeIntent", null) } catch (e: Exception) {}
+        }
+    }
+
+    /** Compose extras forwarded by ComposeSmsActivity (sms: links, shares). */
+    private fun captureCompose(i: Intent?): Boolean {
+        val address = i?.getStringExtra(ComposeSmsActivity.EXTRA_COMPOSE_ADDRESS)
+        val body = i?.getStringExtra(ComposeSmsActivity.EXTRA_COMPOSE_BODY)
+        if (address.isNullOrEmpty() && body.isNullOrEmpty()) return false
+        pendingCompose = mapOf("address" to (address ?: ""), "body" to (body ?: ""))
+        i?.removeExtra(ComposeSmsActivity.EXTRA_COMPOSE_ADDRESS)
+        i?.removeExtra(ComposeSmsActivity.EXTRA_COMPOSE_BODY)
+        return true
+    }
 
     override fun onDestroy() {
         smsObserver?.let { try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) {} }
         smsObserver = null
         smsChannelRef = null
+        MmsSender.listener = null
         super.onDestroy()
     }
 
@@ -115,8 +147,12 @@ class MainActivity : FlutterActivity() {
     // Default SMS app role
     // ------------------------------------------------------------------
 
-    private fun isDefaultSmsApp(): Boolean =
-        Telephony.Sms.getDefaultSmsPackage(this) == packageName
+    /**
+     * Role check: RoleManager.isRoleHeld(ROLE_SMS) on Android 10+ OR the
+     * classic Telephony default package. Some MIUI builds update one of the
+     * two noticeably later than the other, so either one counts.
+     */
+    private fun isDefaultSmsApp(): Boolean = SmsRole.isDefault(this)
 
     /**
      * Ask Android to make Neon Message the default SMS app.
@@ -170,9 +206,52 @@ class MainActivity : FlutterActivity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_CODE_ROLE_SMS) {
-            // Trust the real role state over resultCode.
-            pendingRoleResult?.success(isDefaultSmsApp())
+            // Trust the real role state over resultCode. Some Xiaomi/MIUI
+            // builds publish the new default package a moment after the
+            // dialog closes, so re-check after a short delay (and once
+            // more) before resolving.
+            val result = pendingRoleResult
             pendingRoleResult = null
+            if (result != null) {
+                if (isDefaultSmsApp()) {
+                    result.success(true)
+                } else {
+                    val h = Handler(Looper.getMainLooper())
+                    h.postDelayed({
+                        if (isDefaultSmsApp()) {
+                            result.success(true)
+                        } else {
+                            h.postDelayed({ result.success(isDefaultSmsApp()) }, 1000)
+                        }
+                    }, 500)
+                }
+            }
+        }
+        if (requestCode == REQUEST_CODE_PICK_ATTACHMENT) {
+            val result = pendingAttachResult
+            pendingAttachResult = null
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (result == null) return
+            if (uri == null) { result.success(null); return }
+            Thread {
+                val copied = copyAttachment(uri)
+                runOnUiThread { result.success(copied) }
+            }.start()
+        }
+        if (requestCode == REQUEST_CODE_TAKE_PHOTO) {
+            val result = pendingPhotoResult
+            val file = pendingPhotoFile
+            pendingPhotoResult = null
+            pendingPhotoFile = null
+            if (result == null) return
+            if (resultCode == Activity.RESULT_OK && file != null && file.exists() && file.length() > 0) {
+                result.success(mapOf<String, Any?>(
+                    "path" to file.absolutePath, "name" to file.name,
+                    "mime" to "image/jpeg", "size" to file.length()))
+            } else {
+                file?.delete()
+                result.success(null)
+            }
         }
         if (requestCode == REQUEST_CODE_PICK_FONT) {
             val result = pendingFontResult
@@ -237,6 +316,203 @@ class MainActivity : FlutterActivity() {
             mapOf<String, Any?>("path" to dest.absolutePath)
         } catch (e: Exception) {
             null
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Attachments (system pickers; no storage/camera permission needed)
+    // ------------------------------------------------------------------
+
+    /** Document picker for "image" or "audio"; resolved in onActivityResult. */
+    private fun pickAttachment(kind: String?, result: MethodChannel.Result) {
+        if (pendingAttachResult != null) {
+            result.error("BUSY", "A pick is already in progress", null); return
+        }
+        val mime = if (kind == "audio") "audio/*" else "image/*"
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+        }
+        pendingAttachResult = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_CODE_PICK_ATTACHMENT)
+        } catch (e: Exception) {
+            // Fallback for devices without a DocumentsUI handler.
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(
+                    Intent(Intent.ACTION_GET_CONTENT).setType(mime)
+                        .addCategory(Intent.CATEGORY_OPENABLE),
+                    REQUEST_CODE_PICK_ATTACHMENT)
+            } catch (e2: Exception) {
+                pendingAttachResult = null
+                result.success(null)
+            }
+        }
+    }
+
+    /**
+     * ACTION_IMAGE_CAPTURE into a FileProvider uri. Allowed without the
+     * CAMERA permission because the manifest does not declare CAMERA.
+     */
+    private fun takePhoto(result: MethodChannel.Result) {
+        if (pendingPhotoResult != null) {
+            result.error("BUSY", "Camera already open", null); return
+        }
+        try {
+            val dir = File(cacheDir, "attachments").apply { mkdirs() }
+            val file = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(this, SmsRole.fileAuthority(this), file)
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                clipData = ClipData.newRawUri("photo", uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            pendingPhotoResult = result
+            pendingPhotoFile = file
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_CODE_TAKE_PHOTO)
+        } catch (e: Exception) {
+            pendingPhotoResult = null
+            pendingPhotoFile?.delete()
+            pendingPhotoFile = null
+            result.success(mapOf("error" to "no_camera"))
+        }
+    }
+
+    /** Copy a picked file into cacheDir/attachments; {path,name,mime,size}. */
+    private fun copyAttachment(uri: Uri): Map<String, Any?>? {
+        return try {
+            var name: String? = null
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) { val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (i >= 0) name = c.getString(i) } }
+            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+            val safe = File(name ?: "attachment").name
+                .replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "attachment" }.takeLast(60)
+            val dir = File(cacheDir, "attachments").apply { mkdirs() }
+            // Keep the folder small: drop copies older than a day.
+            dir.listFiles()?.forEach {
+                if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete()
+            }
+            val dest = File(dir, "${System.currentTimeMillis()}_$safe")
+            val input = contentResolver.openInputStream(uri) ?: return null
+            var total = 0L
+            input.use { inp ->
+                dest.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_ATTACHMENT_BYTES) { dest.delete(); return mapOf("error" to "too_large") }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            mapOf("path" to dest.absolutePath, "name" to (name ?: safe), "mime" to mime, "size" to total)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // MMS reading (sent/received MMS already in the provider)
+    // ------------------------------------------------------------------
+
+    private fun getMmsMessages(threadId: Long): List<Map<String, Any?>> {
+        if (threadId <= 0) return emptyList()
+        val out = ArrayList<Map<String, Any?>>()
+        try {
+            contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX,
+                    Telephony.Mms.SUBJECT, Telephony.Mms.MESSAGE_TYPE),
+                "${Telephony.Mms.THREAD_ID} = ?", arrayOf(threadId.toString()),
+                "${Telephony.Mms.DATE} DESC LIMIT $MAX_MMS"
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val mType = c.getInt(4)
+                    if (mType != 128 && mType != 132) continue // send-req / retrieve-conf
+                    val id = c.getLong(0)
+                    val box = c.getInt(2)
+                    var text = ""
+                    var kind = ""
+                    var partId = -1L
+                    var attachName = ""
+                    contentResolver.query(
+                        Uri.parse("content://mms/part"),
+                        arrayOf(Telephony.Mms.Part._ID, Telephony.Mms.Part.CONTENT_TYPE,
+                            Telephony.Mms.Part.TEXT, Telephony.Mms.Part.NAME,
+                            Telephony.Mms.Part.CONTENT_LOCATION),
+                        "${Telephony.Mms.Part.MSG_ID} = ?", arrayOf(id.toString()), null
+                    )?.use { p ->
+                        while (p.moveToNext()) {
+                            val ct = (p.getString(1) ?: "").lowercase()
+                            when {
+                                ct == "text/plain" -> {
+                                    val t = p.getString(2) ?: ""
+                                    text = if (text.isEmpty()) t else "$text\n$t"
+                                }
+                                ct == "application/smil" -> {}
+                                partId < 0 && (ct.startsWith("image/") || ct.startsWith("audio/") ||
+                                    ct.startsWith("video/")) -> {
+                                    partId = p.getLong(0)
+                                    kind = ct.substringBefore('/')
+                                    attachName = p.getString(3) ?: p.getString(4) ?: ""
+                                }
+                                partId < 0 && ct.isNotEmpty() -> {
+                                    partId = p.getLong(0)
+                                    kind = "file"
+                                    attachName = p.getString(3) ?: p.getString(4) ?: ""
+                                }
+                            }
+                        }
+                    }
+                    val status = when (box) {
+                        Telephony.Mms.MESSAGE_BOX_OUTBOX -> "sending"
+                        Telephony.Mms.MESSAGE_BOX_FAILED -> "failed"
+                        else -> "sent"
+                    }
+                    out.add(mapOf(
+                        "id" to id, "mmsId" to id, "isMms" to true,
+                        "body" to text, "date" to c.getLong(1) * 1000L,
+                        "mine" to (box != Telephony.Mms.MESSAGE_BOX_INBOX),
+                        "status" to status, "subject" to (c.getString(3) ?: ""),
+                        "attachKind" to kind, "partId" to partId, "attachName" to attachName
+                    ))
+                }
+            }
+        } catch (e: Exception) {}
+        return out
+    }
+
+    private fun getMmsPart(partId: Long): ByteArray? {
+        if (partId <= 0) return null
+        return try {
+            contentResolver.openInputStream(Uri.parse("content://mms/part/$partId"))?.use { inp ->
+                val bos = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    bos.write(buf, 0, n)
+                    if (bos.size() > MAX_ATTACHMENT_BYTES) return null
+                }
+                bos.toByteArray()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun deleteMms(id: Long): Boolean {
+        if (id <= 0 || !isDefaultSmsApp()) return false
+        return try {
+            contentResolver.delete(Uri.parse("content://mms/$id"), null, null) > 0
+        } catch (e: Exception) {
+            false
         }
     }
 
@@ -468,6 +744,21 @@ class MainActivity : FlutterActivity() {
                         )
                     )
                 }
+            }
+            var tid = threadId
+            if (tid <= 0 && !address.isNullOrBlank()) {
+                try {
+                    contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID),
+                        "${Telephony.Sms.ADDRESS} = ?", arrayOf(address), null)?.use { c ->
+                        if (c.moveToFirst()) tid = c.getLong(0)
+                    }
+                } catch (e: Exception) {}
+            }
+            val mms = getMmsMessages(tid)
+            if (mms.isNotEmpty()) {
+                out.addAll(mms)
+                out.sortByDescending { (it["date"] as? Long) ?: 0L }
+                while (out.size > MAX_MESSAGES) out.removeAt(out.size - 1)
             }
             out.reverse()
             out
@@ -801,12 +1092,8 @@ class MainActivity : FlutterActivity() {
      * broadcast lands in DeliveryReceiver (currently a logging skeleton —
      * it does not yet update message status in the provider/UI).
      *
-     * TODO(MMS): [asMms] is a SKELETON. Real MMS sending means building an
-     * MMS PDU and handing it to SmsManager.sendMultimediaMessage with the
-     * carrier MMSC/APN handling — none of that exists yet. Until it does,
-     * asMms messages are honestly sent through the plain SMS path below
-     * (so the text still reaches the recipient) rather than pretending an
-     * MMS went out.
+     * [asMms] is ignored here: real MMS goes through the "sendMms" channel
+     * method (MmsSender in Mms.kt — PDU + sendMultimediaMessage).
      */
     private fun sendSms(
         address: String?,
@@ -817,7 +1104,6 @@ class MainActivity : FlutterActivity() {
     ): Boolean {
         if (address.isNullOrBlank() || text.isNullOrEmpty()) return false
         if (!hasPermission(Manifest.permission.SEND_SMS)) return false
-        // asMms intentionally falls through to the SMS path — see TODO above.
         return try {
             val smsManager = smsManagerFor(subscriptionId) ?: return false
 
@@ -1055,11 +1341,76 @@ class MainActivity : FlutterActivity() {
                 contentResolver.registerContentObserver(
                     Uri.parse("content://sms"), true, smsObserver!!
                 )
+                contentResolver.registerContentObserver(
+                    Uri.parse("content://mms"), true, smsObserver!!
+                )
+            } catch (e: Exception) {}
+        }
+        MmsSender.listener = { token, ok ->
+            try {
+                smsChannelRef?.invokeMethod("mmsResult", mapOf("token" to token, "ok" to ok))
             } catch (e: Exception) {}
         }
         smsChannel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "pickAttachment" -> pickAttachment(call.argument<String>("kind"), result)
+                    "takePhoto" -> takePhoto(result)
+                    "takeCompose" -> {
+                        result.success(pendingCompose)
+                        pendingCompose = null
+                    }
+                    "sendMms" -> {
+                        val app = applicationContext
+                        Thread {
+                            val r = try {
+                                MmsSender.send(
+                                    app,
+                                    address = call.argument<String>("address") ?: "",
+                                    text = call.argument<String>("text"),
+                                    subject = call.argument<String>("subject"),
+                                    attachmentPath = call.argument<String>("path"),
+                                    attachmentMime = call.argument<String>("mime"),
+                                    attachmentName = call.argument<String>("name"),
+                                    subscriptionId = call.argument<Int>("subscriptionId") ?: -1,
+                                    token = call.argument<String>("token") ?: ""
+                                )
+                            } catch (e: Exception) {
+                                MmsSender.Result(false, "exception")
+                            }
+                            runOnUiThread {
+                                result.success(mapOf("ok" to r.ok, "error" to r.error))
+                            }
+                        }.start()
+                    }
+                    "mmsMaxSize" -> result.success(
+                        MmsSender.maxMessageSize(this, call.argument<Int>("subscriptionId") ?: -1))
+                    "getMmsPart" -> runAsync(result) {
+                        getMmsPart((call.argument<Number>("partId") ?: -1).toLong())
+                    }
+                    "deleteMms" -> runAsync(result) {
+                        deleteMms((call.argument<Number>("id") ?: -1).toLong())
+                    }
+                    "scheduleSms" -> runAsync(result) {
+                        ScheduledSms.add(
+                            applicationContext,
+                            call.argument<String>("address") ?: "",
+                            call.argument<String>("text") ?: "",
+                            (call.argument<Number>("at") ?: 0).toLong(),
+                            call.argument<Int>("subscriptionId") ?: -1
+                        )?.toMap()
+                    }
+                    "cancelScheduled" -> runAsync(result) {
+                        ScheduledSms.cancel(applicationContext,
+                            (call.argument<Number>("id") ?: -1).toLong())
+                    }
+                    "getScheduled" -> runAsync(result) {
+                        val addr = call.argument<String>("address")
+                        ScheduledSms.load(applicationContext)
+                            .filter { addr.isNullOrEmpty() || it.address == addr }
+                            .map { it.toMap() }
+                    }
+                    "canExactAlarm" -> result.success(ScheduledSms.canExact(this))
                     "isDefaultSmsApp" -> result.success(isDefaultSmsApp())
                     "requestDefaultSmsApp" -> requestDefaultSmsApp(result)
                     // Provider queries can be slow on huge inboxes; they run
@@ -1121,6 +1472,10 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_CODE_ROLE_SMS = 2602
         private const val REQUEST_CODE_PICK_FONT = 2603
         private const val REQUEST_CODE_PICK_WALLPAPER = 2604
+        private const val REQUEST_CODE_PICK_ATTACHMENT = 2605
+        private const val REQUEST_CODE_TAKE_PHOTO = 2606
+        private const val MAX_ATTACHMENT_BYTES = 20L * 1024 * 1024
+        private const val MAX_MMS = 300
 
         // number (last 9 digits) -> contact name, refreshed at most every 2 min
         @Volatile private var contactMap: Map<String, String> = emptyMap()

@@ -18,6 +18,18 @@
          runtime permission, requested as "phone_state" through the
          permissions MethodChannel. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Timed (scheduled) SMS: exact alarms + re-arming after reboot.
+         Android 12: SCHEDULE_EXACT_ALARM (granted at install).
+         Android 13+: USE_EXACT_ALARM (auto-granted; note Google Play only
+         allows it for alarm/calendar-type apps). Without exact alarms the
+         send may be delayed a few minutes by the system. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Deliberately NO android.permission.CAMERA / RECORD_AUDIO: "Take
+         photo" uses ACTION_IMAGE_CAPTURE, which is allowed without CAMERA
+         only while CAMERA is not declared. -->
 
     <application
         android:label="Neon Message"
@@ -62,6 +74,17 @@
                 <data android:scheme="mms" />
                 <data android:scheme="mmsto" />
             </intent-filter>
+            <!-- Plain-text shares ("Share -> Neon Message"). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SENDTO" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Incoming SMS. Only the default SMS app receives SMS_DELIVER;
@@ -77,8 +100,8 @@
 
         <!-- Incoming MMS (WAP push). Only the default SMS app receives
              WAP_PUSH_DELIVER; BROADCAST_WAP_PUSH ensures only the system
-             can send it to us. Handler is currently a stub (see
-             MmsReceiver.kt). -->
+             can send it to us. Incoming MMS download is not implemented
+             yet (see MmsReceiver.kt). -->
         <receiver
             android:name=".MmsReceiver"
             android:exported="true"
@@ -118,6 +141,48 @@
             </intent-filter>
         </service>
 
+        <!-- Result of SmsManager.sendMultimediaMessage (own PendingIntent). -->
+        <receiver
+            android:name=".MmsSentReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.saeedbz.neonmessage.MMS_SENT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Timed SMS alarm (own PendingIntent only). -->
+        <receiver
+            android:name=".ScheduledSmsReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.saeedbz.neonmessage.SCHEDULED_SMS" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Re-arms timed SMS after reboot / update. -->
+        <receiver
+            android:name=".ScheduledBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Attachments and outgoing MMS PDUs (cacheDir), shared with the
+             camera app and the system MMS service via content:// uris. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
@@ -126,6 +191,9 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
     </queries>
 </manifest>

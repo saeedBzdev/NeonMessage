@@ -24,7 +24,8 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
   final permState = <String, bool>{};
   bool isDefaultSms = false;
   bool _permsLoaded = false; // avoids a "not default" flash on open
@@ -39,26 +40,60 @@ class _SettingsPageState extends State<SettingsPage> {
     'notifications',
   ];
 
+  bool get _tracksPerms =>
+      widget.section == 'root' || widget.section == 'permissions';
+
   @override
   void initState() {
     super.initState();
-    if (widget.section == 'root' || widget.section == 'permissions') {
+    WidgetsBinding.instance.addObserver(this);
+    if (_tracksPerms) _refreshPerms();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Re-query on resume: the role dialog / system settings may have made
+  /// Neon Message the default SMS app while we were in the background.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _tracksPerms) {
       _refreshPerms();
+      // Some MIUI builds publish the new default a moment later.
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) _refreshPerms();
+      });
     }
   }
 
   Future<void> _refreshPerms() async {
-    isDefaultSms = await SmsBridge.isDefaultSmsApp();
+    final was = _permsLoaded ? isDefaultSms : null;
+    final now = await SmsBridge.isDefaultSmsApp();
     for (final name in _permNames) {
       permState[name] = await PermissionBridge.check(name);
     }
-    _permsLoaded = true;
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      isDefaultSms = now;
+      _permsLoaded = true;
+    });
+    if (was == false && now) _toast(context, s.t.defaultSmsNowSet);
   }
 
   Future<void> _requestDefault() async {
-    await SmsBridge.requestDefaultSmsApp();
-    await _refreshPerms(); // status card reflects the new role state
+    final wasDefault = isDefaultSms;
+    final ok = await SmsBridge.requestDefaultSmsApp();
+    if (!mounted) return;
+    if (ok && !wasDefault) {
+      setState(() => isDefaultSms = true);
+      _toast(context, s.t.defaultSmsNowSet);
+    }
+    await _refreshPerms(); // status card reflects the real role state
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (mounted) await _refreshPerms();
   }
 
   String _title(String section) {
@@ -76,12 +111,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _push(String section) {
-    Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => SettingsPage(
-            settings: s,
-            threads: widget.threads,
-            contacts: widget.contacts,
-            section: section)));
+    Navigator.of(context)
+        .push(MaterialPageRoute(
+            builder: (_) => SettingsPage(
+                settings: s,
+                threads: widget.threads,
+                contacts: widget.contacts,
+                section: section)))
+        .then((_) {
+      // Visible again: the role may have changed on the sub-page.
+      if (mounted && _tracksPerms) _refreshPerms();
+    });
   }
 
   @override
@@ -327,6 +367,11 @@ class _SettingsPageState extends State<SettingsPage> {
               GlassPalette.violet, s.glass, 0, 1, s.setGlass,
               '${(s.glass * 100).round()}%'),
         ],
+        _divider(dark),
+        _sliderRow(Icons.crop_square_rounded, t.cardRadius, fg, dark,
+            GlassPalette.indigo, s.cardRadius, 0, 32,
+            (v) => s.setCardRadius(v.roundToDouble()),
+            '${s.cardRadius.round()}'),
       ]),
       const SizedBox(height: 16),
 
@@ -1193,7 +1238,11 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         onTap: () async {
           await showPermissionSheet(context, s, name);
-          _refreshPerms();
+          await _refreshPerms();
+          if (name == 'default_sms') {
+            await Future<void>.delayed(const Duration(milliseconds: 900));
+            if (mounted) await _refreshPerms();
+          }
         });
   }
 

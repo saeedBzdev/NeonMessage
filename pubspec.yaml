@@ -1,7 +1,7 @@
 name: neon_message
 description: "Neon Message — iOS 26 Liquid Glass SMS/MMS app replacing Android Messages (Flutter + Kotlin)."
 publish_to: 'none'
-version: 1.1.0+3
+version: 1.2.0+4
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

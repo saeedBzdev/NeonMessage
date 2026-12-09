@@ -77,11 +77,119 @@ class SmsBridge {
   /// Fires whenever the Android SMS provider changes (new incoming text,
   /// a sent text written to the Sent box, read flags...).
   static final changes = StreamController<void>.broadcast();
+  /// Real MMS send results from the system: {token, ok}.
+  static final mmsResults =
+      StreamController<({String token, bool ok})>.broadcast();
+
+  /// Fires when an sms:/share intent arrived while the app was running.
+  static final composeIntents = StreamController<void>.broadcast();
+
   static void init() {
     _bridge.setMethodCallHandler((call) async {
       if (call.method == 'smsChanged') changes.add(null);
+      if (call.method == 'composeIntent') composeIntents.add(null);
+      if (call.method == 'mmsResult' && call.arguments is Map) {
+        final m = call.arguments as Map;
+        mmsResults.add((token: '${m['token']}', ok: m['ok'] == true));
+      }
       return null;
     });
+  }
+
+  static Future<Map<String, Object?>?> _map(String method,
+      [Map<String, Object?>? args]) async {
+    try {
+      final raw = await _bridge.invokeMethod<Object?>(method, args);
+      if (raw is Map) return raw.map((k, v) => MapEntry(k.toString(), v));
+      return null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Pending sms:/share compose request {address, body}, or null.
+  static Future<Map<String, Object?>?> takeCompose() => _map('takeCompose');
+
+  /// System document picker ("image" | "audio"). The file is copied into
+  /// the app cache; returns {path, name, mime, size} or {error} / null.
+  static Future<Map<String, Object?>?> pickAttachment(String kind) =>
+      _map('pickAttachment', {'kind': kind});
+
+  /// System camera (ACTION_IMAGE_CAPTURE) into an app cache file.
+  static Future<Map<String, Object?>?> takePhoto() => _map('takePhoto');
+
+  /// Real MMS via SmsManager.sendMultimediaMessage. ok=true only means
+  /// Android accepted it; the real outcome arrives on [mmsResults].
+  static Future<({bool ok, String? error})> sendMms(String address,
+      {String text = '',
+      String subject = '',
+      String? path,
+      String? mime,
+      String? name,
+      int subscriptionId = -1,
+      required String token}) async {
+    final r = await _map('sendMms', {
+      'address': address,
+      'text': text,
+      'subject': subject,
+      'path': path,
+      'mime': mime,
+      'name': name,
+      'subscriptionId': subscriptionId,
+      'token': token,
+    });
+    return (ok: r?['ok'] == true, error: r?['error'] as String?);
+  }
+
+  /// Raw bytes of an MMS part from the provider (images in bubbles).
+  static Future<Uint8List?> getMmsPart(int partId) async {
+    try {
+      return await _bridge
+          .invokeMethod<Uint8List>('getMmsPart', {'partId': partId});
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> deleteMms(int id) async {
+    try {
+      return await _bridge.invokeMethod<bool>('deleteMms', {'id': id}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Timed SMS (AlarmManager in Kotlin). Returns the stored item or null.
+  static Future<Map<String, Object?>?> scheduleSms(
+          String address, String text, DateTime at, int subscriptionId) =>
+      _map('scheduleSms', {
+        'address': address,
+        'text': text,
+        'at': at.millisecondsSinceEpoch,
+        'subscriptionId': subscriptionId,
+      });
+
+  static Future<bool> cancelScheduled(int id) async {
+    try {
+      return await _bridge.invokeMethod<bool>('cancelScheduled', {'id': id}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Map<String, Object?>>> getScheduled(String address) =>
+      _list('getScheduled', {'address': address});
+
+  static Future<bool> canExactAlarm() async {
+    try {
+      return await _bridge.invokeMethod<bool>('canExactAlarm') ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<List<Map<String, Object?>>> _list(String method,
@@ -388,6 +496,10 @@ class AppSettings extends ChangeNotifier {
   /// Skin (پوسته): 0 Liquid Glass (default), 1 Minimal, 2 Neon.
   int skin = 0;
   double bubbleRadius = 22;
+  /// Corner radius of the home thread cards (0..32).
+  double cardRadius = 20;
+  /// Quick-text snippets for the attachment panel's Favorites.
+  List<String> favorites = [];
   int lockScreenMode = 0; // 0 show all, 1 sender only, 2 hidden
   bool showNumberAtTop = true; // false: number inside the message area
   int textColorIndex = -1; // -1 = automatic
@@ -496,6 +608,9 @@ class AppSettings extends ChangeNotifier {
     skin = ((m['skin'] as num?)?.toInt() ?? skin).clamp(0, 2);
     Skin.id = skin;
     bubbleRadius = (m['bubbleRadius'] as num?)?.toDouble() ?? bubbleRadius;
+    cardRadius = ((m['cardRadius'] as num?)?.toDouble() ?? cardRadius)
+        .clamp(0.0, 32.0);
+    favorites = _decodeList(m['favorites']);
     lockScreenMode =
         (m['lockScreenMode'] as num?)?.toInt() ?? lockScreenMode;
     showNumberAtTop = (m['showNumberAtTop'] as bool?) ?? showNumberAtTop;
@@ -522,6 +637,17 @@ class AppSettings extends ChangeNotifier {
     }
     store.loadFrom(m);
     notifyListeners();
+  }
+
+  static List<String> _decodeList(Object? raw) {
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        return (jsonDecode(raw) as List).map((e) => '$e').toList();
+      } catch (_) {
+        return [];
+      }
+    }
+    return [];
   }
 
   static Set<String> _decodeSet(Object? raw) {
@@ -621,6 +747,18 @@ class AppSettings extends ChangeNotifier {
   }
   void setBubbleRadius(double v) =>
       _set('bubbleRadius', v, () => bubbleRadius = v);
+  void setCardRadius(double v) => _set('cardRadius', v, () => cardRadius = v);
+  void addFavorite(String text) {
+    final v = text.trim();
+    if (v.isEmpty || favorites.contains(v)) return;
+    final next = [...favorites, v];
+    _set('favorites', jsonEncode(next), () => favorites = next);
+  }
+
+  void removeFavorite(String text) {
+    final next = [...favorites]..remove(text);
+    _set('favorites', jsonEncode(next), () => favorites = next);
+  }
   void setLockScreenMode(int v) =>
       _set('lockScreenMode', v, () => lockScreenMode = v);
   void setShowNumberAtTop(bool v) =>
@@ -841,12 +979,25 @@ class SmsMessage {
   final bool isMms;
   final int date; // epoch millis, 0 when unknown
   DeliveryStatus? status; // outgoing messages only
+  // MMS extras
+  final int mmsId; // provider MMS _id, 0 for SMS
+  final String subject;
+  final String attachKind; // '' | image | audio | video | file
+  final int partId; // provider part id of the attachment, -1 when none
+  final String attachName;
+  final String localPath; // local file of an attachment being sent
   SmsMessage(this.text,
       {this.mine = false,
       this.time = '',
       this.isMms = false,
       this.date = 0,
-      this.status});
+      this.status,
+      this.mmsId = 0,
+      this.subject = '',
+      this.attachKind = '',
+      this.partId = -1,
+      this.attachName = '',
+      this.localPath = ''});
 }
 
 class SmsThread {
@@ -982,6 +1133,12 @@ SmsMessage messageFromMap(Map<String, Object?> m, Strings t, String dateFormat) 
   return SmsMessage('${m['body'] ?? ''}',
       mine: mine,
       date: date,
+      isMms: m['isMms'] == true,
+      mmsId: (m['mmsId'] as num?)?.toInt() ?? 0,
+      subject: '${m['subject'] ?? ''}',
+      attachKind: '${m['attachKind'] ?? ''}',
+      partId: (m['partId'] as num?)?.toInt() ?? -1,
+      attachName: '${m['attachName'] ?? ''}',
       time: messageTime(date, t, dateFormat),
       status: !mine
           ? null
@@ -1138,7 +1295,8 @@ SmsThread threadFor(List<SmsThread> threads,
 }
 
 Future<void> openConversation(
-    BuildContext context, AppSettings s, SmsThread thread) async {
+    BuildContext context, AppSettings s, SmsThread thread,
+    {String initialText = ''}) async {
   if (s.lockedThreadIds.contains(thread.id)) {
     final ok = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -1150,7 +1308,8 @@ Future<void> openConversation(
   }
   await Navigator.of(context).push(
     MaterialPageRoute(
-      builder: (_) => ConversationPage(settings: s, thread: thread),
+      builder: (_) => ConversationPage(
+          settings: s, thread: thread, initialText: initialText),
     ),
   );
 }

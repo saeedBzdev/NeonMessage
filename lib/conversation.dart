@@ -1,54 +1,144 @@
 part of 'main.dart';
 
 // ---------------------------------------------------------------------------
-// Conversation: iMessage-like bubbles, honest delivery status, iOS 26 send
-// bar (round glass "+", glass pill field, accent up-arrow inside it).
+// Conversation: iMessage-like bubbles, honest delivery status, liquid-glass
+// header (back circle · name pill · avatar circle) and send bar. The "+"
+// opens an attachment panel in place of the keyboard (Emoticon, Contact,
+// Pictures, Take photo, Favorites, Timed, Subject, Audio, SMS/MMS).
+// Pictures / audio / subject go out as real MMS (Kotlin MmsSender).
 // ---------------------------------------------------------------------------
 
 class ConversationPage extends StatefulWidget {
   final AppSettings settings;
   final SmsThread thread;
+  final String initialText;
   const ConversationPage(
-      {super.key, required this.settings, required this.thread});
+      {super.key,
+      required this.settings,
+      required this.thread,
+      this.initialText = ''});
   @override
   State<ConversationPage> createState() => _ConversationPageState();
 }
 
+/// A picked / captured file waiting to be sent as MMS.
+class _Attachment {
+  final String path;
+  final String name;
+  final String mime;
+  final int size;
+  const _Attachment(this.path, this.name, this.mime, this.size);
+  String get kind => mime.startsWith('image/')
+      ? 'image'
+      : mime.startsWith('audio/')
+          ? 'audio'
+          : mime.startsWith('video/')
+              ? 'video'
+              : 'file';
+}
+
+const _kEmojis = [
+  '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', //
+  '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜', //
+  '🤪', '🤨', '🧐', '🤓', '😎', '🥳', '😏', '😒', '😞', '😔', '😟', '😕', //
+  '🙁', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤯', //
+  '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', //
+  '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧', '😮', '😲', '🥱', '😴', //
+  '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷', '🤒', '🤕', '🤑', //
+  '🤠', '😈', '👻', '💀', '🤖', '👽', '💩', '😺', '😸', '😹', '😻', '😼', //
+  '👍', '👎', '👌', '✌️', '🤞', '🤟', '🤘', '👏', '🙌', '👐', '🤲', '🙏', //
+  '🤝', '💪', '👋', '🤙', '👆', '👇', '👈', '👉', '☝️', '✋', '🖐️', '✍️', //
+  '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '💔', '❣️', '💕', '💞', //
+  '💓', '💗', '💖', '💘', '💝', '💯', '✨', '⭐', '🌟', '🔥', '🎉', '🎊', //
+  '🎁', '🎂', '🌹', '🌸', '🌺', '🌻', '🌷', '🍀', '☀️', '🌙', '⛅', '🌧️', //
+  '☕', '🍵', '🍰', '🍕', '🍔', '🍟', '🍎', '🍉', '🍓', '🍫', '🍿', '🥤', //
+  '⚽', '🏀', '🎮', '🎵', '🎶', '📱', '💻', '📷', '📞', '✉️', '📍', '⏰', //
+  '✅', '❌', '⚠️', '❓', '❗', '➕', '➖', '💤', '🚗', '✈️', '🏠', '🕌', //
+];
+
 class _ConversationPageState extends State<ConversationPage> {
   final controller = TextEditingController();
+  final subjectCtrl = TextEditingController();
+  final focus = FocusNode();
   final scroll = ScrollController();
-  bool attachPending = false; // next message goes out as MMS
+  final _panelPage = PageController();
+
+  /// User-forced MMS (SMS/MMS tile). Attachments and a subject force MMS
+  /// on their own.
+  bool forceMms = false;
+  bool showSubject = false;
+  _Attachment? attachment;
+  DateTime? scheduleAt;
+  List<Map<String, Object?>> scheduled = const [];
+  bool exactAlarm = true;
+
+  bool panelOpen = false;
+  String panelMode = 'tiles'; // tiles | emoji | favorites
+  int panelPageIndex = 0;
+  double _keyboardHeight = 290;
+  double _barHeight = 72;
+
   List<SimCard> sims = const [];
   int selectedSimId = -1;
 
   StreamSubscription<void>? _changesSub;
+  StreamSubscription<({String token, bool ok})>? _mmsSub;
+  final _mmsTokens = <String, SmsMessage>{};
   Timer? _debounce;
 
   AppSettings get s => widget.settings;
+
+  bool get _mmsNeeded =>
+      forceMms ||
+      attachment != null ||
+      (showSubject && subjectCtrl.text.trim().isNotEmpty);
 
   @override
   void initState() {
     super.initState();
     widget.thread.unread = 0;
     selectedSimId = s.defaultSimId;
+    if (widget.initialText.isNotEmpty) controller.text = widget.initialText;
+    focus.addListener(() {
+      if (focus.hasFocus && panelOpen) setState(() => panelOpen = false);
+    });
     _loadSims();
     _loadMessages();
+    _loadScheduled();
+    SmsBridge.canExactAlarm().then((v) {
+      if (mounted) exactAlarm = v;
+    });
     _changesSub = SmsBridge.changes.stream.listen((_) {
       _debounce?.cancel();
-      _debounce = Timer(const Duration(milliseconds: 400), _loadMessages);
+      _debounce = Timer(const Duration(milliseconds: 400), () {
+        _loadMessages();
+        _loadScheduled();
+      });
+    });
+    _mmsSub = SmsBridge.mmsResults.stream.listen((r) {
+      final m = _mmsTokens.remove(r.token);
+      if (m == null || !mounted) return;
+      setState(() =>
+          m.status = r.ok ? DeliveryStatus.sent : DeliveryStatus.failed);
+      if (!r.ok) _toast(context, s.t.mmsFailed);
+      _loadMessages();
     });
   }
 
   @override
   void dispose() {
     _changesSub?.cancel();
+    _mmsSub?.cancel();
     _debounce?.cancel();
     controller.dispose();
+    subjectCtrl.dispose();
+    focus.dispose();
     scroll.dispose();
+    _panelPage.dispose();
     super.dispose();
   }
 
-  /// Reads the whole conversation from the Android SMS provider.
+  /// Reads the whole conversation (SMS + MMS) from the Android provider.
   /// The list is reversed (newest at the bottom = offset 0), so new data
   /// never needs a post-frame jump.
   Future<void> _loadMessages() async {
@@ -59,12 +149,17 @@ class _ConversationPageState extends State<ConversationPage> {
     final loaded = [
       for (final m in raw) messageFromMap(m, s.t, s.dateFormat),
     ].where((m) => !isTrashed(th.address, m)).toList();
-    // Keep local bubbles that never reached the provider (failed sends).
+    // Keep local bubbles that never reached the provider (failed sends,
+    // MMS still waiting for the system's result when not default app).
     final pending = th.messages.where((m) =>
         m.mine &&
         (m.status == DeliveryStatus.failed ||
             m.status == DeliveryStatus.sending) &&
-        !loaded.any((l) => l.mine && l.text == m.text));
+        !loaded.any((l) =>
+            l.mine &&
+            l.text == m.text &&
+            l.isMms == m.isMms &&
+            (l.date - m.date).abs() < 10 * 60 * 1000));
     setState(() {
       th.messages
         ..clear()
@@ -75,6 +170,14 @@ class _ConversationPageState extends State<ConversationPage> {
       }
     });
     if (th.threadId > 0) SmsBridge.markRead(th.threadId);
+  }
+
+  Future<void> _loadScheduled() async {
+    final address = widget.thread.address;
+    if (address.isEmpty) return;
+    final list = await SmsBridge.getScheduled(address);
+    if (!mounted) return;
+    setState(() => scheduled = list);
   }
 
   Future<void> _loadSims() async {
@@ -121,36 +224,101 @@ class _ConversationPageState extends State<ConversationPage> {
     }
   }
 
+  String _hhmm(DateTime d) =>
+      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  String _when(DateTime d) =>
+      '${formatDate(d, s.dateFormat, s.t.code)} ${_hhmm(d)}';
+
   Future<void> _send() async {
+    final t = s.t;
     var text = controller.text.trim();
-    if (text.isEmpty) return;
+    final subject = showSubject ? subjectCtrl.text.trim() : '';
+    if (text.isEmpty && attachment == null && subject.isEmpty) return;
     if (s.stripDiacritics) text = stripLatinDiacritics(text);
+
+    // ---- Timed send (text SMS only, AlarmManager in Kotlin) ----
+    if (scheduleAt != null) {
+      if (attachment != null || subject.isNotEmpty || forceMms) {
+        _toast(context, t.scheduleTextOnly);
+        return;
+      }
+      if (text.isEmpty) return;
+      if (!scheduleAt!.isAfter(DateTime.now())) {
+        _toast(context, t.scheduleInPast);
+        return;
+      }
+      final r = await SmsBridge.scheduleSms(
+          widget.thread.address, text, scheduleAt!, selectedSimId);
+      if (!mounted) return;
+      if (r == null) {
+        _toast(context, t.scheduleFailed);
+        return;
+      }
+      setState(() {
+        controller.clear();
+        scheduleAt = null;
+      });
+      _toast(context, exactAlarm ? t.scheduleSet : '${t.scheduleSet} · ${t.scheduleMayDelay}');
+      _loadScheduled();
+      return;
+    }
+
     final segments = _counter.segments;
-    final asMms = attachPending || (s.longAsMms && segments > 1);
-    final now = TimeOfDay.now();
-    final hh = now.hour.toString().padLeft(2, '0');
-    final mm = now.minute.toString().padLeft(2, '0');
+    final asMms = _mmsNeeded || (s.longAsMms && segments > 1);
+    final att = attachment;
     final message = SmsMessage(text,
         mine: true,
-        time: '$hh:$mm',
+        time: _hhmm(DateTime.now()),
         date: DateTime.now().millisecondsSinceEpoch,
         isMms: asMms,
+        subject: subject,
+        attachKind: att?.kind ?? '',
+        attachName: att?.name ?? '',
+        localPath: att?.path ?? '',
         status: DeliveryStatus.sending);
     setState(() {
       widget.thread.messages.add(message);
       widget.thread.lastDate = message.date;
       controller.clear();
-      attachPending = false;
+      subjectCtrl.clear();
+      showSubject = false;
+      attachment = null;
+      forceMms = false;
     });
     if (s.sendSound) {
       SystemSound.play(SystemSoundType.click);
     }
     _scrollToEnd();
 
+    if (asMms) {
+      final token = '${DateTime.now().microsecondsSinceEpoch}';
+      _mmsTokens[token] = message;
+      final r = await SmsBridge.sendMms(widget.thread.address,
+          text: text,
+          subject: subject,
+          path: att?.path,
+          mime: att?.mime,
+          name: att?.name,
+          subscriptionId: selectedSimId,
+          token: token);
+      if (!mounted) return;
+      if (!r.ok) {
+        _mmsTokens.remove(token);
+        setState(() => message.status = DeliveryStatus.failed);
+        _toast(context,
+            r.error == 'too_large' ? t.attachmentTooLarge : t.mmsFailed);
+      } else {
+        // Stays "Sending…" until the system reports the real result.
+        _loadMessages();
+      }
+      return;
+    }
+
     final ok = await SmsBridge.sendSms(widget.thread.address, text,
         subscriptionId: selectedSimId,
         deliveryReport: s.deliveryReports,
-        asMms: asMms);
+        asMms: false);
     if (!mounted) return;
     setState(() {
       // Honest status: Sent once Android accepted it, Failed otherwise.
@@ -166,6 +334,252 @@ class _ConversationPageState extends State<ConversationPage> {
         _ => t.sent,
       };
 
+  // ---- Panel actions ----
+
+  void _openPanel() {
+    focus.unfocus();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    setState(() {
+      panelOpen = true;
+      panelMode = 'tiles';
+    });
+  }
+
+  void _closePanel({bool keyboard = true}) {
+    setState(() => panelOpen = false);
+    if (keyboard) focus.requestFocus();
+  }
+
+  void _insert(String value) {
+    final v = controller.value;
+    final sel = v.selection;
+    final start = sel.isValid ? sel.start : v.text.length;
+    final end = sel.isValid ? sel.end : v.text.length;
+    final text = v.text.replaceRange(start, end, value);
+    controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: start + value.length));
+  }
+
+  Future<void> _pick(String kind) async {
+    final t = s.t;
+    final r = kind == 'camera'
+        ? await SmsBridge.takePhoto()
+        : await SmsBridge.pickAttachment(kind);
+    if (!mounted || r == null) return;
+    if (r['error'] != null) {
+      _toast(
+          context,
+          r['error'] == 'no_camera'
+              ? t.cameraUnavailable
+              : t.attachmentTooLarge);
+      return;
+    }
+    final path = '${r['path'] ?? ''}';
+    if (path.isEmpty) return;
+    setState(() {
+      attachment = _Attachment(
+          path,
+          '${r['name'] ?? ''}',
+          '${r['mime'] ?? 'application/octet-stream'}',
+          (r['size'] as num?)?.toInt() ?? 0);
+      panelOpen = false;
+    });
+  }
+
+  Future<void> _pickSchedule() async {
+    final t = s.t;
+    if (attachment != null || showSubject || forceMms) {
+      _toast(context, t.scheduleTextOnly);
+      return;
+    }
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: scheduleAt ?? now,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (date == null || !mounted) return;
+    final base = scheduleAt ?? now.add(const Duration(minutes: 10));
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: base.hour, minute: base.minute),
+    );
+    if (time == null || !mounted) return;
+    final at =
+        DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    if (!at.isAfter(DateTime.now())) {
+      _toast(context, t.scheduleInPast);
+      return;
+    }
+    setState(() {
+      scheduleAt = at;
+      panelOpen = false;
+    });
+    if (!exactAlarm) _toast(context, t.scheduleMayDelay);
+    focus.requestFocus();
+  }
+
+  void _toggleSubject() {
+    setState(() {
+      showSubject = !showSubject;
+      if (!showSubject) subjectCtrl.clear();
+      if (showSubject) scheduleAt = null;
+    });
+  }
+
+  void _toggleMms() {
+    final t = s.t;
+    if (attachment != null || (showSubject && subjectCtrl.text.trim().isNotEmpty)) {
+      _toast(context, t.attachHint);
+      return;
+    }
+    setState(() {
+      forceMms = !forceMms;
+      if (forceMms) scheduleAt = null;
+    });
+    _toast(context, forceMms ? t.attachHint : t.smsOnlyNow);
+  }
+
+  void _pickContact() {
+    final t = s.t;
+    final contacts = deviceContacts;
+    if (contacts.isEmpty) {
+      _toast(context, t.noContacts);
+      return;
+    }
+    showGlassSheet<void>(context, builder: (sheetContext, dark) {
+      var q = '';
+      return StatefulBuilder(builder: (context, setSheet) {
+        final ql = q.toLowerCase();
+        final visible = contacts
+            .where((c) =>
+                ql.isEmpty ||
+                c.name.toLowerCase().contains(ql) ||
+                c.number.contains(q))
+            .toList();
+        final fg = Skin.fg(dark);
+        return Padding(
+          padding: EdgeInsets.only(
+              top: 14, bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+            child: Column(
+              children: [
+                glassField(
+                    s: s,
+                    dark: dark,
+                    hint: t.searchContacts,
+                    onChanged: (v) => setSheet(() => q = v.trim())),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (_, i) {
+                      final c = visible[i];
+                      return ListTile(
+                        leading: Avatar(
+                            initials: c.initials,
+                            colors: c.avatarColors,
+                            size: 38),
+                        title: Text(c.name,
+                            textDirection: nameDirOf(c.name),
+                            style: TextStyle(
+                                color: fg, fontWeight: FontWeight.w700)),
+                        subtitle: Text(c.number,
+                            textDirection: TextDirection.ltr,
+                            textAlign: layoutStart(context),
+                            style: TextStyle(color: Skin.secondary(dark))),
+                        onTap: () {
+                          Navigator.of(sheetContext).pop();
+                          final sep = controller.text.isEmpty ||
+                                  controller.text.endsWith('\n')
+                              ? ''
+                              : '\n';
+                          _insert('$sep${c.name}: ${c.number}');
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      });
+    });
+  }
+
+  Future<void> _addFavorite() async {
+    final t = s.t;
+    final ctrl = TextEditingController(text: controller.text.trim());
+    final value = await showGlassSheet<String>(context,
+        builder: (sheetContext, dark) {
+      final fg = Skin.fg(dark);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+            18, 18, 18, 18 + MediaQuery.viewInsetsOf(sheetContext).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(t.addFavorite,
+                style: TextStyle(
+                    color: fg, fontSize: 16, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              minLines: 1,
+              maxLines: 4,
+              cursorColor: s.accent,
+              style: TextStyle(color: fg, fontSize: 16),
+              decoration: InputDecoration(
+                hintText: t.favoriteHint,
+                hintStyle: TextStyle(color: Skin.secondary(dark)),
+                filled: true,
+                fillColor: Skin.cardFill(dark),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: s.accent,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999)),
+                ),
+                onPressed: () =>
+                    Navigator.of(sheetContext).pop(ctrl.text.trim()),
+                child: Text(t.save,
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+    ctrl.dispose();
+    if (value != null && value.isNotEmpty) {
+      s.addFavorite(value);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _cancelScheduled(Map<String, Object?> item) async {
+    final t = s.t;
+    final ok = await showGlassConfirm(context, s,
+        title: t.cancelSchedule, body: '${item['text'] ?? ''}');
+    if (!ok) return;
+    await SmsBridge.cancelScheduled((item['id'] as num?)?.toInt() ?? -1);
+    _loadScheduled();
+  }
+
   // ---- Build ----
 
   @override
@@ -175,99 +589,170 @@ class _ConversationPageState extends State<ConversationPage> {
     final fg = Skin.fg(dark);
     final thread = widget.thread;
     final msgs = thread.messages;
-    return Scaffold(
-      body: Stack(
-        children: [
-          Positioned.fill(child: Wallpaper(s: s)),
-          SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                NeonHeader(
-                  s: s,
-                  title: thread.displayName,
-                  titleWidget: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Avatar(
-                          initials: thread.initials,
-                          colors: thread.avatarColors,
-                          size: 34,
-                          person: thread.name.isEmpty),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(thread.displayName,
-                                textDirection: nameDirOf(thread.displayName),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: fg,
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w800)),
-                            if (thread.name.isNotEmpty && s.showNumberAtTop)
-                              Text(thread.address,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textDirection: TextDirection.ltr,
-                                  style: TextStyle(
-                                      color: Skin.secondary(dark),
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600)),
-                          ],
-                        ),
+    final mq = MediaQuery.of(context);
+    final kb = mq.viewInsets.bottom;
+    if (kb > 160) _keyboardHeight = kb;
+    final topPad = mq.padding.top + 62;
+    final listBottom = _barHeight + 6;
+    return PopScope(
+      canPop: !panelOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && panelOpen) setState(() => panelOpen = false);
+      },
+      child: Scaffold(
+        body: Stack(
+          children: [
+            Positioned.fill(child: Wallpaper(s: s)),
+            Positioned.fill(
+              child: EdgeFade(
+                top: topPad,
+                bottom: listBottom,
+                child: msgs.isEmpty
+                    ? Padding(
+                        padding:
+                            EdgeInsets.only(top: topPad, bottom: listBottom),
+                        child: emptyState(Icons.chat_bubble_outline_rounded,
+                            t.noMessages, dark),
+                      )
+                    : ListView.builder(
+                        controller: scroll,
+                        reverse: true,
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: EdgeInsets.fromLTRB(
+                            12, topPad + 8, 12, listBottom + 6),
+                        itemCount: msgs.length + 1,
+                        itemBuilder: (context, i) {
+                          if (i == msgs.length) {
+                            return _topLabel(thread, dark);
+                          }
+                          final idx = msgs.length - 1 - i;
+                          final m = msgs[idx];
+                          final prevSame =
+                              idx > 0 && msgs[idx - 1].mine == m.mine;
+                          final lastOfGroup = idx == msgs.length - 1 ||
+                              msgs[idx + 1].mine != m.mine;
+                          return KeyedSubtree(
+                            key: ObjectKey(m),
+                            child: _bubble(m, dark, fg, t,
+                                tail: lastOfGroup, tight: prevSame),
+                          );
+                        },
                       ),
-                    ],
-                  ),
-                  actions: [
-                    Builder(
-                      builder: (btnContext) => GlassCircleButton(
-                        icon: Icons.more_horiz_rounded,
-                        dark: dark,
-                        intensity: s.glass,
-                        tooltip: t.conversationDetails,
-                        onTap: () => _detailsMenu(btnContext),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SafeArea(bottom: false, child: _chatHeader(dark, fg)),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: MeasureSize(
+                onChange: (size) {
+                  if ((size.height - _barHeight).abs() > 0.5) {
+                    setState(() => _barHeight = size.height);
+                  }
+                },
+                child: _sendBar(dark, fg),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Telegram-iOS-26 style: back circle · glass pill (name + number /
+  /// mode) · avatar circle (opens conversation details).
+  Widget _chatHeader(bool dark, Color fg) {
+    final t = s.t;
+    final thread = widget.thread;
+    final sub = thread.name.isNotEmpty && s.showNumberAtTop
+        ? thread.address
+        : (_mmsNeeded ? t.mmsLabel : t.smsLabel);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            GlassCircleButton(
+              icon: Icons.arrow_back_ios_new_rounded, // mirrors in RTL
+              iconSize: 19,
+              size: 48,
+              dark: dark,
+              intensity: s.glass,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onTap: () => Navigator.of(context).maybePop(),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Builder(
+                builder: (pillContext) => Pressable(
+                  semanticLabel: t.conversationDetails,
+                  onTap: () => _detailsMenu(pillContext),
+                  child: GlassChrome(
+                    dark: dark,
+                    intensity: s.glass,
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: SizedBox(
+                      height: 48,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(thread.displayName,
+                              textDirection: nameDirOf(thread.displayName),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: fg,
+                                  fontSize: 16,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w800)),
+                          Text(sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(
+                                  color: Skin.neon ? Skin.neonCyan : s.accent,
+                                  fontSize: 11.5,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w700)),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
-                Expanded(
-                  child: msgs.isEmpty
-                      ? emptyState(
-                          Icons.chat_bubble_outline_rounded, t.noMessages, dark)
-                      : ListView.builder(
-                          controller: scroll,
-                          reverse: true,
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                          itemCount: msgs.length + 1,
-                          itemBuilder: (context, i) {
-                            if (i == msgs.length) {
-                              return _topLabel(thread, dark);
-                            }
-                            final idx = msgs.length - 1 - i;
-                            final m = msgs[idx];
-                            final prevSame =
-                                idx > 0 && msgs[idx - 1].mine == m.mine;
-                            final lastOfGroup = idx == msgs.length - 1 ||
-                                msgs[idx + 1].mine != m.mine;
-                            return KeyedSubtree(
-                              key: ObjectKey(m),
-                              child: _bubble(m, dark, fg, t,
-                                  tail: lastOfGroup, tight: prevSame),
-                            );
-                          },
-                        ),
-                ),
-                _sendBar(dark, fg),
-              ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 10),
+            Builder(
+              builder: (btnContext) => Pressable(
+                semanticLabel: t.conversationDetails,
+                onTap: () => _detailsMenu(btnContext),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: GlassChrome(
+                    dark: dark,
+                    intensity: s.glass,
+                    radius: 24,
+                    padding: const EdgeInsets.all(3),
+                    child: Avatar(
+                        initials: thread.initials,
+                        colors: thread.avatarColors,
+                        size: 42,
+                        person: thread.name.isEmpty),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -301,9 +786,89 @@ class _ConversationPageState extends State<ConversationPage> {
     );
   }
 
+  /// Small removable glass chip above the field (attachment, timed send,
+  /// pending scheduled messages).
+  Widget _chip(bool dark, Color fg,
+      {required Widget leading,
+      required String title,
+      String? subtitle,
+      Color? subtitleColor,
+      required VoidCallback onRemove,
+      String? removeLabel}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: GlassChrome(
+        dark: dark,
+        intensity: s.glass,
+        radius: 18,
+        padding: const EdgeInsetsDirectional.fromSTEB(6, 6, 4, 6),
+        child: Row(
+          children: [
+            leading,
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: textDirOf(title),
+                      textAlign: layoutStart(context),
+                      style: TextStyle(
+                          color: fg,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700)),
+                  if (subtitle != null && subtitle.isNotEmpty)
+                    Text(subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: subtitleColor ?? Skin.secondary(dark),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+            Semantics(
+              button: true,
+              label: removeLabel ?? s.t.removeAttachment,
+              child: GestureDetector(
+                onTap: onRemove,
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Icon(Icons.cancel_rounded,
+                      size: 22, color: Skin.secondary(dark)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _chipIcon(IconData icon) => Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: s.accent.withValues(alpha: 0.16),
+        ),
+        child: Icon(icon, color: Skin.neon ? Skin.neonCyan : s.accent, size: 22),
+      );
+
+  String _size(int bytes) {
+    if (bytes <= 0) return '';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).ceil()} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
   Widget _sendBar(bool dark, Color fg) {
     final t = s.t;
     final grey = Skin.secondary(dark);
+    final panelH = _keyboardHeight.clamp(250.0, 360.0);
     return SafeArea(
       top: false,
       child: Padding(
@@ -311,23 +876,69 @@ class _ConversationPageState extends State<ConversationPage> {
         child: ValueListenableBuilder<TextEditingValue>(
           valueListenable: controller,
           builder: (context, value, _) {
-            final has = value.text.trim().isNotEmpty;
+            final has = value.text.trim().isNotEmpty ||
+                attachment != null ||
+                (showSubject && subjectCtrl.text.trim().isNotEmpty);
             final counter = _counter;
-            final showInfo = attachPending ||
-                sims.length > 1 ||
-                (s.showCharCounter && has);
+            final mms = _mmsNeeded;
+            final showInfo =
+                mms || sims.length > 1 || (s.showCharCounter && value.text.isNotEmpty);
+            final att = attachment;
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                for (final item in scheduled)
+                  _chip(dark, fg,
+                      leading: _chipIcon(item['status'] == 'failed'
+                          ? Icons.error_outline_rounded
+                          : Icons.schedule_send_rounded),
+                      title: '${item['text'] ?? ''}'.replaceAll('\n', ' '),
+                      subtitle: item['status'] == 'failed'
+                          ? t.scheduleNotSent
+                          : t.scheduledAt(_when(
+                              DateTime.fromMillisecondsSinceEpoch(
+                                  (item['at'] as num?)?.toInt() ?? 0))),
+                      subtitleColor: item['status'] == 'failed'
+                          ? const Color(0xFFFF9F0A)
+                          : null,
+                      removeLabel: t.cancelSchedule,
+                      onRemove: () => _cancelScheduled(item)),
+                if (att != null)
+                  _chip(dark, fg,
+                      leading: att.kind == 'image'
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.file(io.File(att.path),
+                                  width: 40,
+                                  height: 40,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: 120,
+                                  errorBuilder: (_, __, ___) =>
+                                      _chipIcon(Icons.image_rounded)),
+                            )
+                          : _chipIcon(att.kind == 'audio'
+                              ? Icons.graphic_eq_rounded
+                              : Icons.attach_file_rounded),
+                      title: att.name.isNotEmpty
+                          ? att.name
+                          : (att.kind == 'image' ? t.picture : t.attachment),
+                      subtitle: '${t.mmsLabel} · ${_size(att.size)}',
+                      onRemove: () => setState(() => attachment = null)),
+                if (scheduleAt != null)
+                  _chip(dark, fg,
+                      leading: _chipIcon(Icons.schedule_rounded),
+                      title: t.scheduleSend,
+                      subtitle: t.scheduledAt(_when(scheduleAt!)),
+                      onRemove: () => setState(() => scheduleAt = null)),
                 if (showInfo)
                   Padding(
                     padding: const EdgeInsetsDirectional.only(
                         start: 56, end: 12, bottom: 5),
                     child: Row(
                       children: [
-                        Text(attachPending ? t.mmsLabel : t.smsLabel,
+                        Text(mms ? t.mmsLabel : t.smsLabel,
                             style: TextStyle(
-                                color: grey,
+                                color: mms ? s.accent : grey,
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800)),
                         if (sims.isNotEmpty) ...[
@@ -359,7 +970,7 @@ class _ConversationPageState extends State<ConversationPage> {
                           ),
                         ],
                         const Spacer(),
-                        if (s.showCharCounter && has)
+                        if (s.showCharCounter && value.text.isNotEmpty && !mms)
                           Text(
                               '${counter.count}/${counter.limit}'
                               '  ·  ${t.segments(counter.segments)}',
@@ -374,18 +985,15 @@ class _ConversationPageState extends State<ConversationPage> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     GlassCircleButton(
-                      icon: Icons.add_rounded,
-                      size: 42,
-                      iconSize: 24,
+                      icon: panelOpen
+                          ? Icons.keyboard_alt_outlined
+                          : Icons.add_rounded,
+                      size: 44,
+                      iconSize: panelOpen ? 22 : 25,
                       dark: dark,
                       intensity: s.glass,
-                      tooltip: t.attach,
-                      fill: attachPending ? s.accent : null,
-                      iconColor: attachPending ? Colors.white : null,
-                      onTap: () {
-                        setState(() => attachPending = !attachPending);
-                        if (attachPending) _toast(context, t.attachHint);
-                      },
+                      tooltip: panelOpen ? t.keyboard : t.attach,
+                      onTap: panelOpen ? _closePanel : _openPanel,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -395,66 +1003,111 @@ class _ConversationPageState extends State<ConversationPage> {
                         radius: 22,
                         padding:
                             const EdgeInsetsDirectional.fromSTEB(14, 4, 4, 4),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 7),
+                            if (showSubject) ...[
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                    top: 6, end: 10, bottom: 4),
                                 child: TextField(
-                                  controller: controller,
-                                  maxLines: s.sendWithEnter ? 1 : 5,
-                                  minLines: 1,
+                                  controller: subjectCtrl,
+                                  maxLines: 1,
                                   cursorColor: s.accent,
-                                  textInputAction: s.sendWithEnter
-                                      ? TextInputAction.send
-                                      : TextInputAction.newline,
-                                  style: TextStyle(color: fg, fontSize: 16),
+                                  onChanged: (_) => setState(() {}),
+                                  style: TextStyle(
+                                      color: fg,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700),
                                   decoration: InputDecoration(
-                                    hintText: t.messageHint,
-                                    hintStyle:
-                                        TextStyle(color: grey, fontSize: 16),
+                                    hintText: t.subjectHint,
+                                    hintStyle: TextStyle(
+                                        color: grey,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600),
                                     border: InputBorder.none,
                                     isDense: true,
                                     contentPadding: EdgeInsets.zero,
                                   ),
-                                  onSubmitted: (_) {
-                                    if (s.sendWithEnter) _send();
-                                  },
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            Semantics(
-                              button: true,
-                              enabled: has,
-                              label: t.send,
-                              child: GestureDetector(
-                                onTap: has ? _send : null,
-                                child: AnimatedScale(
-                                  scale: has ? 1 : 0.86,
-                                  duration: const Duration(milliseconds: 180),
-                                  curve: Curves.easeOutBack,
-                                  child: AnimatedContainer(
-                                    duration:
-                                        const Duration(milliseconds: 180),
-                                    width: 32,
-                                    height: 32,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: has
-                                          ? (Skin.neon ? null : s.accent)
-                                          : grey.withValues(alpha: 0.35),
-                                      gradient: has ? Skin.mineGradient() : null,
+                              Container(
+                                  height: 0.7,
+                                  margin: const EdgeInsetsDirectional.only(
+                                      end: 10),
+                                  color: Skin.hairline(dark)),
+                            ],
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 7),
+                                    child: TextField(
+                                      controller: controller,
+                                      focusNode: focus,
+                                      maxLines: s.sendWithEnter ? 1 : 5,
+                                      minLines: 1,
+                                      cursorColor: s.accent,
+                                      textInputAction: s.sendWithEnter
+                                          ? TextInputAction.send
+                                          : TextInputAction.newline,
+                                      style:
+                                          TextStyle(color: fg, fontSize: 16),
+                                      decoration: InputDecoration(
+                                        hintText: t.messageHint,
+                                        hintStyle: TextStyle(
+                                            color: grey, fontSize: 16),
+                                        border: InputBorder.none,
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.zero,
+                                      ),
+                                      onSubmitted: (_) {
+                                        if (s.sendWithEnter) _send();
+                                      },
                                     ),
-                                    child: const Icon(
-                                        Icons.arrow_upward_rounded,
-                                        color: Colors.white,
-                                        size: 20),
                                   ),
                                 ),
-                              ),
+                                const SizedBox(width: 6),
+                                Semantics(
+                                  button: true,
+                                  enabled: has,
+                                  label: scheduleAt != null
+                                      ? t.scheduleSend
+                                      : t.send,
+                                  child: GestureDetector(
+                                    onTap: has ? _send : null,
+                                    child: AnimatedScale(
+                                      scale: has ? 1 : 0.86,
+                                      duration:
+                                          const Duration(milliseconds: 180),
+                                      curve: Curves.easeOutBack,
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 180),
+                                        width: 32,
+                                        height: 32,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: has
+                                              ? (Skin.neon ? null : s.accent)
+                                              : grey.withValues(alpha: 0.35),
+                                          gradient: has
+                                              ? Skin.mineGradient()
+                                              : null,
+                                        ),
+                                        child: Icon(
+                                            scheduleAt != null
+                                                ? Icons.schedule_send_rounded
+                                                : Icons.arrow_upward_rounded,
+                                            color: Colors.white,
+                                            size: scheduleAt != null ? 17 : 20),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -462,11 +1115,325 @@ class _ConversationPageState extends State<ConversationPage> {
                     ),
                   ],
                 ),
+                if (panelOpen)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: SizedBox(
+                      height: panelH,
+                      child: GlassChrome(
+                        dark: dark,
+                        intensity: s.glass,
+                        radius: 28,
+                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+                        child: switch (panelMode) {
+                          'emoji' => _emojiPanel(dark, fg),
+                          'favorites' => _favoritesPanel(dark, fg),
+                          _ => _tilesPanel(dark, fg),
+                        },
+                      ),
+                    ),
+                  ),
               ],
             );
           },
         ),
       ),
+    );
+  }
+
+  // ---- Attachment panel ----
+
+  Widget _tilesPanel(bool dark, Color fg) {
+    final t = s.t;
+    final mms = _mmsNeeded;
+    final tiles = <({IconData icon, String label, VoidCallback onTap, bool on})>[
+      (
+        icon: Icons.sentiment_satisfied_alt_outlined,
+        label: t.emoticon,
+        onTap: () => setState(() => panelMode = 'emoji'),
+        on: false
+      ),
+      (
+        icon: Icons.person_outline_rounded,
+        label: t.contactTile,
+        onTap: _pickContact,
+        on: false
+      ),
+      (
+        icon: Icons.image_outlined,
+        label: t.pictures,
+        onTap: () => _pick('image'),
+        on: attachment?.kind == 'image'
+      ),
+      (
+        icon: Icons.photo_camera_outlined,
+        label: t.takePhoto,
+        onTap: () => _pick('camera'),
+        on: false
+      ),
+      (
+        icon: Icons.favorite_border_rounded,
+        label: t.favorites,
+        onTap: () => setState(() => panelMode = 'favorites'),
+        on: false
+      ),
+      (
+        icon: Icons.schedule_rounded,
+        label: t.timed,
+        onTap: _pickSchedule,
+        on: scheduleAt != null
+      ),
+      (
+        icon: Icons.short_text_rounded,
+        label: t.subject,
+        onTap: _toggleSubject,
+        on: showSubject
+      ),
+      (
+        icon: Icons.graphic_eq_rounded,
+        label: t.audio,
+        onTap: () => _pick('audio'),
+        on: attachment?.kind == 'audio'
+      ),
+      (
+        icon: mms ? Icons.mms_outlined : Icons.sms_outlined,
+        label: mms ? t.mmsLabel : t.smsLabel,
+        onTap: _toggleMms,
+        on: mms
+      ),
+    ];
+    const perPage = 8;
+    final pages = (tiles.length + perPage - 1) ~/ perPage;
+    return Column(
+      children: [
+        Expanded(
+          child: PageView.builder(
+            controller: _panelPage,
+            itemCount: pages,
+            onPageChanged: (i) => setState(() => panelPageIndex = i),
+            itemBuilder: (context, p) {
+              final slice =
+                  tiles.skip(p * perPage).take(perPage).toList();
+              return LayoutBuilder(builder: (context, c) {
+                const gap = 10.0;
+                final w = (c.maxWidth - gap * 3) / 4;
+                final h = ((c.maxHeight - gap) / 2).clamp(60.0, 120.0);
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final tile in slice)
+                      SizedBox(
+                        width: w,
+                        height: h,
+                        child: Pressable(
+                          semanticLabel: tile.label,
+                          onTap: tile.onTap,
+                          child: GlassChrome(
+                            dark: dark,
+                            intensity: s.glass,
+                            radius: 22,
+                            backdrop: false,
+                            fill: tile.on
+                                ? s.accent.withValues(alpha: 0.80)
+                                : null,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(tile.icon,
+                                    size: 28,
+                                    color: tile.on
+                                        ? Colors.white
+                                        : (Skin.neon
+                                            ? Skin.neonCyan
+                                            : fg.withValues(alpha: 0.85))),
+                                const SizedBox(height: 8),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4),
+                                  child: Text(tile.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          color:
+                                              tile.on ? Colors.white : fg,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              });
+            },
+          ),
+        ),
+        if (pages > 1)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < pages; i++)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: 7,
+                    height: 7,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: i == panelPageIndex
+                          ? fg.withValues(alpha: 0.85)
+                          : fg.withValues(alpha: 0.28),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _subPanelHeader(bool dark, Color fg, String title,
+      {Widget? trailing}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: Icon(Icons.arrow_back_ios_new_rounded,
+                size: 18, color: Skin.chromeIcon(dark)),
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: () => setState(() => panelMode = 'tiles'),
+          ),
+          Expanded(
+            child: Text(title,
+                style: TextStyle(
+                    color: fg, fontSize: 15, fontWeight: FontWeight.w800)),
+          ),
+          if (trailing != null) trailing,
+        ],
+      ),
+    );
+  }
+
+  Widget _emojiPanel(bool dark, Color fg) {
+    return Column(
+      children: [
+        _subPanelHeader(dark, fg, s.t.emoticon,
+            trailing: IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.backspace_outlined,
+                  size: 20, color: Skin.chromeIcon(dark)),
+              onPressed: () {
+                final v = controller.value;
+                if (v.text.isEmpty) return;
+                final sel = v.selection;
+                final end = sel.isValid ? sel.end : v.text.length;
+                if (sel.isValid && sel.start != sel.end) {
+                  _insert('');
+                  return;
+                }
+                if (end == 0) return;
+                final before = v.text.substring(0, end).characters;
+                final trimmed = before.skipLast(1).toString();
+                controller.value = TextEditingValue(
+                    text: trimmed + v.text.substring(end),
+                    selection:
+                        TextSelection.collapsed(offset: trimmed.length));
+              },
+            )),
+        Expanded(
+          child: GridView.builder(
+            padding: EdgeInsets.zero,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 8, mainAxisSpacing: 2, crossAxisSpacing: 2),
+            itemCount: _kEmojis.length,
+            itemBuilder: (_, i) => InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => _insert(_kEmojis[i]),
+              child: Center(
+                child: Text(_kEmojis[i],
+                    style: const TextStyle(fontSize: 26)),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _favoritesPanel(bool dark, Color fg) {
+    final t = s.t;
+    final favs = s.favorites;
+    return Column(
+      children: [
+        _subPanelHeader(dark, fg, t.favorites,
+            trailing: IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: t.addFavorite,
+              icon: Icon(Icons.add_circle_outline_rounded,
+                  size: 22, color: Skin.neon ? Skin.neonCyan : s.accent),
+              onPressed: _addFavorite,
+            )),
+        Expanded(
+          child: favs.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(t.noFavorites,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Skin.secondary(dark),
+                            fontSize: 13.5,
+                            height: 1.5)),
+                  ),
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.zero,
+                  itemCount: favs.length,
+                  separatorBuilder: (_, __) => Divider(
+                      height: 1, thickness: 0.6, color: Skin.hairline(dark)),
+                  itemBuilder: (_, i) {
+                    final f = favs[i];
+                    return InkWell(
+                      onTap: () => _insert(f),
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                            12, 10, 2, 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(f,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  textDirection: textDirOf(f),
+                                  textAlign: layoutStart(context),
+                                  style: TextStyle(color: fg, fontSize: 15)),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: t.removeFavorite,
+                              icon: Icon(Icons.close_rounded,
+                                  size: 18, color: Skin.secondary(dark)),
+                              onPressed: () {
+                                s.removeFavorite(f);
+                                setState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
     );
   }
 
@@ -609,7 +1576,11 @@ class _ConversationPageState extends State<ConversationPage> {
           final ok = await showGlassConfirm(context, s,
               title: t.deleteForever, body: t.permanentDeleteConfirm);
           if (!ok) return;
-          await SmsBridge.deleteSms(thread.address, m.text);
+          if (m.mmsId > 0) {
+            await SmsBridge.deleteMms(m.mmsId);
+          } else {
+            await SmsBridge.deleteSms(thread.address, m.text);
+          }
           if (mounted) setState(() => thread.messages.remove(m));
         },
       ),
@@ -775,14 +1746,64 @@ class _ConversationPageState extends State<ConversationPage> {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SmartText(
-                    text: m.text,
-                    style: TextStyle(color: color, fontSize: 16, height: 1.4),
-                    highlight: filledMine || s.bubbleStyle == 3
-                        ? Colors.white
-                        : (Skin.neon ? Skin.neonCyan : s.accent),
-                    t: t,
-                  ),
+                  if (m.subject.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(m.subject,
+                          textDirection: textDirOf(m.subject),
+                          style: TextStyle(
+                              color: color,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800)),
+                    ),
+                  if (m.attachKind == 'image')
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _MmsImage(
+                          partId: m.partId, localPath: m.localPath),
+                    )
+                  else if (m.attachKind.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                              m.attachKind == 'audio'
+                                  ? Icons.graphic_eq_rounded
+                                  : m.attachKind == 'video'
+                                      ? Icons.videocam_outlined
+                                      : Icons.attach_file_rounded,
+                              color: color,
+                              size: 20),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                                m.attachName.isNotEmpty
+                                    ? m.attachName
+                                    : (m.attachKind == 'audio'
+                                        ? t.audio
+                                        : t.attachment),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: color,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (m.text.isNotEmpty)
+                    SmartText(
+                      text: m.text,
+                      style:
+                          TextStyle(color: color, fontSize: 16, height: 1.4),
+                      highlight: filledMine || s.bubbleStyle == 3
+                          ? Colors.white
+                          : (Skin.neon ? Skin.neonCyan : s.accent),
+                      t: t,
+                    ),
                   const SizedBox(height: 2),
                   Text(meta,
                       style: TextStyle(
@@ -797,6 +1818,79 @@ class _ConversationPageState extends State<ConversationPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Image of an MMS bubble: a local file while sending, else the provider
+/// part bytes (loaded once over the channel and cached).
+class _MmsImage extends StatefulWidget {
+  final int partId;
+  final String localPath;
+  const _MmsImage({required this.partId, required this.localPath});
+  static final _cache = <int, Uint8List>{};
+  @override
+  State<_MmsImage> createState() => _MmsImageState();
+}
+
+class _MmsImageState extends State<_MmsImage> {
+  Uint8List? bytes;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.localPath.isEmpty && widget.partId > 0) {
+      bytes = _MmsImage._cache[widget.partId];
+      if (bytes == null) {
+        SmsBridge.getMmsPart(widget.partId).then((b) {
+          if (!mounted) return;
+          setState(() {
+            if (b == null || b.isEmpty) {
+              failed = true;
+            } else {
+              bytes = b;
+              if (_MmsImage._cache.length > 60) _MmsImage._cache.clear();
+              _MmsImage._cache[widget.partId] = b;
+            }
+          });
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const w = 220.0;
+    Widget placeholder(IconData icon) => Container(
+          width: w,
+          height: 150,
+          color: Colors.black.withValues(alpha: 0.08),
+          child: Icon(icon, size: 34, color: Colors.white70),
+        );
+    final Widget img;
+    if (widget.localPath.isNotEmpty) {
+      img = Image.file(io.File(widget.localPath),
+          width: w,
+          fit: BoxFit.cover,
+          cacheWidth: 660,
+          errorBuilder: (_, __, ___) =>
+              placeholder(Icons.broken_image_outlined));
+    } else if (bytes != null) {
+      img = Image.memory(bytes!,
+          width: w,
+          fit: BoxFit.cover,
+          cacheWidth: 660,
+          errorBuilder: (_, __, ___) =>
+              placeholder(Icons.broken_image_outlined));
+    } else {
+      img = placeholder(
+          failed ? Icons.broken_image_outlined : Icons.image_outlined);
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320), child: img),
     );
   }
 }

@@ -535,7 +535,9 @@ class NewMessagePage extends StatefulWidget {
       {super.key,
       required this.settings,
       required this.threads,
-      required this.contacts});
+      required this.contacts,
+      this.initialBody = ''});
+  final String initialBody;
   @override
   State<NewMessagePage> createState() => _NewMessagePageState();
 }
@@ -561,7 +563,7 @@ class _NewMessagePageState extends State<NewMessagePage> {
     final thread = threadFor(widget.threads,
         name: name, address: address, initials: initials, colors: colors);
     s.applyFlags(thread);
-    await openConversation(context, s, thread);
+    await openConversation(context, s, thread, initialText: widget.initialBody);
     if (mounted) Navigator.of(context).pop();
   }
 

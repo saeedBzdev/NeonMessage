@@ -406,6 +406,61 @@ class Strings {
   String get save => _p('Save', 'ذخیره', 'حفظ');
   String get done => _p('Done', 'تمام', 'تم');
 
+
+  // ---- v1.2: attachment panel, MMS, timed send, card radius ----
+  String get emoticon => _p('Emoticon', 'شکلک', 'رموز تعبيرية');
+  String get contactTile => _p('Contact', 'مخاطب', 'جهة اتصال');
+  String get pictures => _p('Pictures', 'تصاویر', 'الصور');
+  String get takePhoto => _p('Take photo', 'گرفتن عکس', 'التقاط صورة');
+  String get favorites => _p('Favorites', 'برگزیده‌ها', 'المفضلة');
+  String get timed => _p('Timed', 'زمان‌دار', 'موقوت');
+  String get subject => _p('Subject', 'موضوع', 'الموضوع');
+  String get audio => _p('Audio', 'صدا', 'صوت');
+  String get smsMms => _p('SMS / MMS', 'SMS / MMS', 'SMS / MMS');
+  String get keyboard => _p('Keyboard', 'صفحه‌کلید', 'لوحة المفاتيح');
+  String get attachment => _p('Attachment', 'پیوست', 'مرفق');
+  String get picture => _p('Picture', 'تصویر', 'صورة');
+  String get removeAttachment => _p('Remove', 'حذف', 'إزالة');
+  String get noFavorites => _p('No favorites yet. Add a quick text below.',
+      'هنوز برگزیده‌ای نیست. یک متن سریع اضافه کنید.',
+      'لا توجد مفضلة بعد. أضف نصًا سريعًا أدناه.');
+  String get addFavorite => _p('Add favorite', 'افزودن برگزیده', 'إضافة إلى المفضلة');
+  String get favoriteHint => _p('Quick text', 'متن سریع', 'نص سريع');
+  String get removeFavorite => _p('Remove favorite', 'حذف برگزیده', 'إزالة من المفضلة');
+  String get scheduleSend => _p('Schedule send', 'زمان‌بندی ارسال', 'جدولة الإرسال');
+  String scheduledAt(String when) =>
+      _p('Sends at $when', 'ارسال در $when', 'يُرسل في $when');
+  String get scheduledMessages =>
+      _p('Scheduled', 'زمان‌بندی‌شده', 'مجدولة');
+  String get scheduleSet => _p('Message scheduled', 'پیام زمان‌بندی شد', 'تمت جدولة الرسالة');
+  String get scheduleFailed => _p('Could not schedule the message',
+      'زمان‌بندی پیام انجام نشد', 'تعذّرت جدولة الرسالة');
+  String get scheduleTextOnly => _p('Timed sending works for text SMS only',
+      'ارسال زمان‌دار فقط برای پیامک متنی است',
+      'الإرسال الموقوت للرسائل النصية فقط');
+  String get scheduleInPast => _p('Pick a time in the future',
+      'زمانی در آینده انتخاب کنید', 'اختر وقتًا في المستقبل');
+  String get scheduleMayDelay => _p('Android may delay it by a few minutes',
+      'ممکن است اندروید آن را چند دقیقه دیرتر بفرستد',
+      'قد يؤخره أندرويد بضع دقائق');
+  String get scheduleNotSent => _p('Not sent', 'ارسال نشد', 'لم يُرسل');
+  String get cancelSchedule => _p('Cancel scheduled message',
+      'لغو پیام زمان‌بندی‌شده', 'إلغاء الرسالة المجدولة');
+  String get subjectHint => _p('Subject (MMS)', 'موضوع (MMS)', 'الموضوع (MMS)');
+  String get attachmentTooLarge => _p('Attachment is too large for MMS',
+      'پیوست برای MMS خیلی بزرگ است', 'المرفق كبير جدًا لرسالة MMS');
+  String get mmsFailed => _p('MMS could not be sent',
+      'MMS ارسال نشد', 'تعذّر إرسال MMS');
+  String get cameraUnavailable => _p('No camera app available',
+      'برنامه دوربین در دسترس نیست', 'لا يوجد تطبيق كاميرا');
+  String get defaultSmsNowSet => _p('Done! Neon Message is now your default SMS app',
+      'انجام شد! نئون مسیج اکنون برنامه پیش‌فرض پیامک شماست',
+      'تم! نيون مسج الآن تطبيق SMS الافتراضي');
+  String get cardRadius =>
+      _p('Card corner radius', 'گردی گوشه کارت‌ها', 'استدارة زوايا البطاقات');
+  String get smsOnlyNow => _p('Next message will be sent as SMS',
+      'پیام بعدی به‌صورت SMS ارسال می‌شود', 'ستُرسل الرسالة التالية كـ SMS');
+
   // ---- Translations for tr / ur / ps / ku / ru / de / fr ----
   // Keyed by the exact English string passed to _p. Missing keys fall
   // back to English (mainly the long about/demo paragraphs).

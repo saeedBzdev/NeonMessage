@@ -23,6 +23,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   List<SmsThread> threads = [];
   List<SmsContact> get contacts => deviceContacts;
   StreamSubscription<void>? _changesSub;
+  StreamSubscription<void>? _composeSub;
   Timer? _debounce;
 
   HomeFilter filter = HomeFilter.all;
@@ -53,14 +54,53 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 400), _loadRealThreads);
     });
+    _composeSub =
+        SmsBridge.composeIntents.stream.listen((_) => _handleCompose());
     _checkAppLock();
     _bootstrap();
+  }
+
+  /// sms:/smsto: links and text shares (ComposeSmsActivity -> Kotlin).
+  Future<void> _handleCompose() async {
+    final c = await SmsBridge.takeCompose();
+    if (c == null || !mounted) return;
+    final address = '${c['address'] ?? ''}'.trim();
+    final body = '${c['body'] ?? ''}';
+    if (address.isEmpty) {
+      await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => NewMessagePage(
+              settings: s,
+              threads: threads,
+              contacts: contacts,
+              initialBody: body)));
+      if (mounted) unawaited(_loadRealThreads());
+      return;
+    }
+    final digits = address.replaceAll(RegExp(r'[^0-9]'), '');
+    final key = digits.length > 9 ? digits.substring(digits.length - 9) : digits;
+    var name = '';
+    for (final ct in contacts) {
+      final d = ct.number.replaceAll(RegExp(r'[^0-9]'), '');
+      if (key.isNotEmpty && d.endsWith(key)) {
+        name = ct.name;
+        break;
+      }
+    }
+    final thread = threadFor(threads,
+        name: name,
+        address: address,
+        initials: (name.isNotEmpty ? name : address).characters.first,
+        colors: [s.accent, const Color(0xFFBF5AF2)]);
+    s.applyFlags(thread);
+    await openConversation(context, s, thread, initialText: body);
+    if (mounted) unawaited(_loadRealThreads());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _changesSub?.cancel();
+    _composeSub?.cancel();
     _debounce?.cancel();
     _search.dispose();
     _searchFocus.dispose();
@@ -80,7 +120,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _bootstrap() async {
     await Future.wait([_loadRealThreads(), _maybeReloadContacts(force: true)]);
     if (!await SmsBridge.isDefaultSmsApp()) {
-      await SmsBridge.requestDefaultSmsApp();
+      final ok = await SmsBridge.requestDefaultSmsApp();
+      if (ok && mounted) _toast(context, s.t.defaultSmsNowSet);
     }
     if (!await PermissionBridge.check('sms_read')) {
       await PermissionBridge.request('sms_read');
@@ -92,6 +133,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       await PermissionBridge.request('notifications');
     }
     await Future.wait([_loadRealThreads(), _maybeReloadContacts()]);
+    await _handleCompose();
   }
 
   /// Contacts reload only on start, when the contacts permission changed,
@@ -510,23 +552,25 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ...visible.where((th) => th.pinned),
             ...visible.where((th) => !th.pinned),
           ];
-    final bottomPad = 92 + MediaQuery.paddingOf(context).bottom;
+    final safeTop = MediaQuery.paddingOf(context).top;
+    // Header band: status bar + 6 + 48 + 4. The list runs edge-to-edge
+    // behind it and behind the dock (no opaque band, no hard cut).
+    final topPad = safeTop + _headerHeight;
+    final bottomPad = 74 + MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       body: Stack(
         children: [
           Positioned.fill(child: Wallpaper(s: s)),
-          SafeArea(
-            bottom: false,
-            child: Column(
-              children: [
-                _header(dark),
-                Expanded(
-                  child: CustomScrollView(
+          Positioned.fill(
+            child: EdgeFade(
+                top: topPad,
+                bottom: bottomPad,
+                child: CustomScrollView(
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
                     slivers: [
-                      const SliverToBoxAdapter(child: SizedBox(height: 4)),
+                      SliverToBoxAdapter(child: SizedBox(height: topPad + 6)),
                       if (pinned.isNotEmpty)
                         SliverToBoxAdapter(
                           child: RepaintBoundary(
@@ -563,18 +607,24 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           },
                         ),
                       ),
-                      SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
+                      SliverToBoxAdapter(
+                          child: SizedBox(height: bottomPad + 18)),
                     ],
                   ),
-                ),
-              ],
             ),
           ),
+          Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SafeArea(bottom: false, child: _header(dark))),
           Positioned(left: 0, right: 0, bottom: 0, child: _dock(dark)),
         ],
       ),
     );
   }
+
+  static const double _headerHeight = 58; // 6 + 48 + 4
 
   Widget _header(bool dark) {
     final t = s.t;
@@ -588,15 +638,27 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           children: [
             GlassCircleButton(
               icon: Icons.settings_outlined,
+              size: 48,
               dark: dark,
               intensity: s.glass,
               tooltip: t.settings,
               onTap: _openSettings,
             ),
+            const SizedBox(width: 10),
             Expanded(
-              child: GestureDetector(
+              child: Center(
+                child: Pressable(
                 onTap: active ? () => setState(() => filter = HomeFilter.all) : null,
-                child: Column(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 150),
+                  child: GlassChrome(
+                  dark: dark,
+                  intensity: s.glass,
+                  padding: const EdgeInsets.symmetric(horizontal: 26),
+                  child: SizedBox(
+                  height: 48,
+                  child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(t.messages,
@@ -616,10 +678,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                               fontWeight: FontWeight.w700)),
                   ],
                 ),
+                ),
+                ),
+                ),
+              ),
               ),
             ),
+            const SizedBox(width: 10),
             GlassCircleButton(
               key: _filterKey,
+              size: 48,
               icon: Icons.filter_list_rounded,
               dark: dark,
               intensity: s.glass,
@@ -786,7 +854,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         : (th.last.date > 0
             ? formatSmsDate(th.last.date, s.t, dateFormat: s.dateFormat)
             : th.last.time);
-    final radius = BorderRadius.circular(20);
+    final radius = BorderRadius.circular(s.cardRadius.clamp(0.0, 32.0));
     return RepaintBoundary(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),

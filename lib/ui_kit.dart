@@ -307,9 +307,18 @@ class Glass extends StatelessWidget {
   }
 }
 
-/// Frosted glass for FIXED chrome only: header buttons, the bottom dock,
-/// popups and the send bar. Blur sits inside ClipRRect + RepaintBoundary.
-/// The Minimal skin draws it flat (no blur at all).
+/// 3D "liquid glass" for FIXED chrome only: header buttons and pills, the
+/// bottom dock, the send bar and the attachment panel. Never used inside
+/// scrolling lists (that was the 1.1.0 flicker). Layers, back to front:
+///  - soft outer drop shadow (+ a tight contact shadow)
+///  - backdrop blur with a slight saturation boost
+///  - light translucent fill (top a bit brighter than bottom)
+///  - inner soft shadow along the lower edge + inner glow along the rim
+///  - gloss sheen over the top half
+///  - bright specular rim: strong top-left highlight fading to a faint
+///    bottom-right reflection (drawn above the content, 1px)
+/// The Minimal skin draws it flat (no blur); Neon uses dark glass with a
+/// cyan→magenta rim.
 class GlassChrome extends StatelessWidget {
   final Widget child;
   final bool dark;
@@ -318,6 +327,9 @@ class GlassChrome extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final Color? fill;
   final double? sigma;
+  /// false: same 3D glass look without its own BackdropFilter (tiles that
+  /// already sit on a blurred glass panel).
+  final bool backdrop;
 
   const GlassChrome({
     super.key,
@@ -328,39 +340,318 @@ class GlassChrome extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.fill,
     this.sigma,
+    this.backdrop = true,
   });
+
+  static ui.ColorFilter _saturate(double v) {
+    const lr = 0.2126, lg = 0.7152, lb = 0.0722;
+    final sr = (1 - v) * lr, sg = (1 - v) * lg, sb = (1 - v) * lb;
+    return ui.ColorFilter.matrix(<double>[
+      sr + v, sg, sb, 0, 0, //
+      sr, sg + v, sb, 0, 0, //
+      sr, sg, sb + v, 0, 0, //
+      0, 0, 0, 1, 0,
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
     final border = BorderRadius.circular(radius);
-    Widget body = Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: fill ?? Skin.chromeFill(dark),
-        borderRadius: border,
-        border: Border.all(color: Skin.chromeBorder(dark), width: 0.8),
-      ),
-      child: child,
-    );
-    if (Skin.blur) {
-      final s = sigma ?? (10 + intensity * 26); // ~30 at the default 0.75
-      body = ClipRRect(
-        borderRadius: border,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: s, sigmaY: s),
-          child: body,
+    if (!Skin.blur) {
+      // Minimal: flat, opaque, no blur.
+      return RepaintBoundary(
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: fill ?? Skin.chromeFill(dark),
+            borderRadius: border,
+            border: Border.all(color: Skin.chromeBorder(dark), width: 0.8),
+            boxShadow: Skin.chromeShadow(dark),
+          ),
+          child: child,
         ),
       );
     }
+    final sg = sigma ?? (12 + intensity * 22); // ~28 at the default 0.75
+    final painted = CustomPaint(
+          painter: _LiquidGlassPainter(
+              radius: radius,
+              dark: dark,
+              neon: Skin.neon,
+              tint: fill,
+              intensity: intensity),
+          foregroundPainter: _LiquidRimPainter(
+              radius: radius, dark: dark, neon: Skin.neon),
+          child: Padding(padding: padding, child: child),
+        );
+    final body = !backdrop
+        ? ClipRRect(borderRadius: border, child: painted)
+        : ClipRRect(
+      borderRadius: border,
+      child: BackdropFilter(
+        filter: ui.ImageFilter.compose(
+          outer: _saturate(1.0 + 0.35 * intensity),
+          inner: ui.ImageFilter.blur(
+              sigmaX: sg, sigmaY: sg, tileMode: TileMode.mirror),
+        ),
+        child: painted,
+      ),
+    );
     return RepaintBoundary(
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: border,
-          boxShadow: Skin.chromeShadow(dark),
+          boxShadow: [
+            ...Skin.chromeShadow(dark),
+            BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.30 : 0.07),
+                blurRadius: 3,
+                offset: const Offset(0, 1)),
+          ],
         ),
         child: body,
       ),
     );
+  }
+}
+
+RRect _rrectOf(Size size, double radius) {
+  final r = radius.clamp(0.0, size.shortestSide / 2);
+  return RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(r));
+}
+
+class _LiquidGlassPainter extends CustomPainter {
+  final double radius;
+  final bool dark;
+  final bool neon;
+  final Color? tint;
+  final double intensity;
+  _LiquidGlassPainter(
+      {required this.radius,
+      required this.dark,
+      required this.neon,
+      required this.tint,
+      required this.intensity});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rr = _rrectOf(size, radius);
+    final rect = Offset.zero & size;
+    canvas.save();
+    canvas.clipRRect(rr);
+
+    // 1. Translucent fill.
+    final List<Color> fillColors;
+    if (tint != null) {
+      final a = tint!.a;
+      fillColors = [
+        Color.lerp(tint!, Colors.white, 0.18)!.withValues(alpha: a * 0.92),
+        tint!.withValues(alpha: a * 0.86),
+      ];
+    } else if (neon) {
+      fillColors = [
+        const Color(0xFF1A1F48).withValues(alpha: 0.55),
+        const Color(0xFF0B0E24).withValues(alpha: 0.62),
+      ];
+    } else if (dark) {
+      fillColors = [
+        const Color(0xFF3A3A3E).withValues(alpha: 0.50),
+        const Color(0xFF1C1C1E).withValues(alpha: 0.56),
+      ];
+    } else {
+      final k = 0.75 + 0.25 * (1 - intensity);
+      fillColors = [
+        Colors.white.withValues(alpha: 0.62 * k),
+        Colors.white.withValues(alpha: 0.36 * k),
+      ];
+    }
+    canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: fillColors,
+          ).createShader(rect));
+
+    // 2. Inner soft shadow along the lower edge (depth).
+    final outer = Path()..addRect(rect.inflate(24));
+    final shifted = Path()..addRRect(rr.shift(const Offset(0, -2.5)));
+    canvas.drawPath(
+        Path.combine(PathOperation.difference, outer, shifted),
+        Paint()
+          ..color = Colors.black
+              .withValues(alpha: neon ? 0.35 : (dark ? 0.32 : 0.07))
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+
+    // 3. Inner glow just inside the rim.
+    canvas.drawRRect(
+        rr.deflate(1.2),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..color = (neon ? Skin.neonCyan : Colors.white)
+              .withValues(alpha: neon ? 0.10 : (dark ? 0.08 : 0.45))
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+
+    // 4. Gloss sheen over the top half.
+    final sheenRect = Rect.fromLTWH(
+        size.width * 0.04, 0.8, size.width * 0.92, size.height * 0.52);
+    final sheen = RRect.fromRectAndCorners(sheenRect,
+        topLeft: rr.tlRadius,
+        topRight: rr.trRadius,
+        bottomLeft: Radius.elliptical(sheenRect.width / 2, sheenRect.height * 0.5),
+        bottomRight:
+            Radius.elliptical(sheenRect.width / 2, sheenRect.height * 0.5))
+        .scaleRadii();
+    canvas.drawRRect(
+        sheen,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white.withValues(alpha: neon ? 0.10 : (dark ? 0.12 : 0.42)),
+              Colors.white.withValues(alpha: 0),
+            ],
+          ).createShader(sheenRect));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LiquidGlassPainter old) =>
+      old.radius != radius ||
+      old.dark != dark ||
+      old.neon != neon ||
+      old.tint != tint ||
+      old.intensity != intensity;
+}
+
+class _LiquidRimPainter extends CustomPainter {
+  final double radius;
+  final bool dark;
+  final bool neon;
+  _LiquidRimPainter(
+      {required this.radius, required this.dark, required this.neon});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rr = _rrectOf(size, radius).deflate(0.6);
+    final rect = Offset.zero & size;
+    final colors = neon
+        ? [
+            Skin.neonCyan.withValues(alpha: 0.85),
+            Skin.neonCyan.withValues(alpha: 0.22),
+            Skin.neonMagenta.withValues(alpha: 0.14),
+            Skin.neonMagenta.withValues(alpha: 0.55),
+          ]
+        : dark
+            ? [
+                Colors.white.withValues(alpha: 0.55),
+                Colors.white.withValues(alpha: 0.12),
+                Colors.white.withValues(alpha: 0.04),
+                Colors.white.withValues(alpha: 0.22),
+              ]
+            : [
+                Colors.white.withValues(alpha: 1.0),
+                Colors.white.withValues(alpha: 0.55),
+                Colors.white.withValues(alpha: 0.18),
+                Colors.white.withValues(alpha: 0.70),
+              ];
+    canvas.drawRRect(
+        rr,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: colors,
+            stops: const [0.0, 0.38, 0.72, 1.0],
+          ).createShader(rect));
+    if (!dark && !neon) {
+      // Faint dark hairline outside the bright rim so the pill reads on
+      // white wallpapers too.
+      canvas.drawRRect(
+          _rrectOf(size, radius),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.5
+            ..color = Colors.black.withValues(alpha: 0.06));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LiquidRimPainter old) =>
+      old.radius != radius || old.dark != dark || old.neon != neon;
+}
+
+/// Fades the edges of a scrolling list that runs edge-to-edge behind the
+/// floating glass header and docks, so text under the glass stays
+/// readable. [top]/[bottom] are the heights of the chrome bands.
+class EdgeFade extends StatelessWidget {
+  final Widget child;
+  final double top;
+  final double bottom;
+  const EdgeFade(
+      {super.key, required this.child, required this.top, required this.bottom});
+
+  @override
+  Widget build(BuildContext context) {
+    if (Skin.minimal) return child;
+    return LayoutBuilder(builder: (context, c) {
+      final h = c.maxHeight;
+      if (!h.isFinite || h <= 0 || top + bottom >= h) return child;
+      final t1 = (top * 0.55 / h).clamp(0.0, 1.0);
+      final t2 = ((top + 6) / h).clamp(0.0, 1.0);
+      final b1 = (1 - (bottom + 6) / h).clamp(t2, 1.0);
+      final b2 = (1 - bottom * 0.45 / h).clamp(b1, 1.0);
+      return ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: const [
+            Color(0x33000000),
+            Color(0x8C000000),
+            Color(0xFF000000),
+            Color(0xFF000000),
+            Color(0x99000000),
+            Color(0x40000000),
+          ],
+          stops: [0.0, t1, t2, b1, b2, 1.0],
+        ).createShader(rect),
+        child: child,
+      );
+    });
+  }
+}
+
+/// Reports its child's size after layout (used to pad lists that scroll
+/// behind a send bar of changing height).
+class MeasureSize extends StatefulWidget {
+  final Widget child;
+  final ValueChanged<Size> onChange;
+  const MeasureSize({super.key, required this.child, required this.onChange});
+  @override
+  State<MeasureSize> createState() => _MeasureSizeState();
+}
+
+class _MeasureSizeState extends State<MeasureSize> {
+  Size? _last;
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = context.findRenderObject();
+      if (box is RenderBox && box.hasSize && box.size != _last) {
+        _last = box.size;
+        widget.onChange(box.size);
+      }
+    });
+    return widget.child;
   }
 }
 
