@@ -360,6 +360,46 @@ class Strings {
   String get removePin => _p('Remove PIN', 'حذف پین', 'إزالة رمز PIN');
   String get security => _p('Security', 'امنیت', 'الأمان');
 
+  // ---- iOS 26 redesign (home dock, filter popup, skins, wallpapers) ----
+  String get allMessages => _p('All Messages', 'همه پیام‌ها', 'كل الرسائل');
+  String get serviceMessages =>
+      _p('Service & banks', 'خدماتی و بانکی', 'الخدمات والبنوك');
+  String get filterBy => _p('Filter by', 'فیلتر بر اساس', 'التصفية حسب');
+  String get searchShort => _p('Search', 'جستجو', 'بحث');
+  String get markRead =>
+      _p('Mark as read', 'علامت خوانده‌شده', 'تعليم كمقروءة');
+  String get archive => _p('Archive', 'بایگانی', 'أرشفة');
+  String get unarchive =>
+      _p('Unarchive', 'خارج از بایگانی', 'إلغاء الأرشفة');
+  String get markSpam =>
+      _p('Mark as spam', 'علامت اسپم', 'وضع علامة مزعج');
+  String get notSpam => _p('Not spam', 'اسپم نیست', 'ليست مزعجة');
+  String get copyNumber => _p('Copy number', 'کپی شماره', 'نسخ الرقم');
+  String get send => _p('Send', 'ارسال', 'إرسال');
+  String get display => _p('Display', 'نمایش', 'العرض');
+  String get skin => _p('Skin', 'پوسته', 'المظهر العام');
+  String get skinLiquid => _p('Liquid Glass', 'شیشه مایع', 'الزجاج السائل');
+  String get skinMinimal => _p('Minimal', 'مینیمال', 'بسيط');
+  String get skinNeon => _p('Neon', 'نئون', 'نيون');
+  String get wallpaper => _p('Wallpaper', 'پس‌زمینه', 'الخلفية');
+  String get wpIos26 => _p('iOS 26', 'iOS 26', 'iOS 26');
+  String get wpWhite => _p('Plain white', 'سفید ساده', 'أبيض سادة');
+  String get wpGrey => _p('Light grey', 'خاکستری روشن', 'رمادي فاتح');
+  String get wpDark => _p('Dark', 'تیره', 'داكن');
+  String get wpAurora => _p('Aurora', 'شفق نئونی', 'الشفق');
+  String get wpGallery =>
+      _p('From gallery', 'انتخاب از گالری', 'من المعرض');
+  String get themeForcedHint => _p(
+      'The current skin or wallpaper sets light/dark for you',
+      'پوسته یا پس‌زمینه فعلی روشن/تیره را خودش تعیین می‌کند',
+      'المظهر أو الخلفية الحالية تحدد الوضع الفاتح/الداكن');
+  String get bubbles => _p('Message bubbles', 'حباب پیام‌ها', 'فقاعات الرسائل');
+  String get bubbleIos => _p('iMessage', 'آی‌مسیج', 'آي مسج');
+  String get bubbleGradient => _p('Gradient', 'گرادیان', 'متدرج');
+  String get on => _p('On', 'روشن', 'مفعّل');
+  String get noBlocked => _p('No blocked numbers',
+      'هیچ شماره‌ای مسدود نشده', 'لا توجد أرقام محظورة');
+
   // ---- Generic ----
   String get cancel => _p('Cancel', 'لغو', 'إلغاء');
   String get confirm => _p('Confirm', 'تأیید', 'تأكيد');

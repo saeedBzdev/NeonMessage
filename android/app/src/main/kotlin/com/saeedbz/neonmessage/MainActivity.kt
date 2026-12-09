@@ -66,6 +66,7 @@ class MainActivity : FlutterActivity() {
     private var pendingRoleResult: MethodChannel.Result? = null
     private var pendingFontResult: MethodChannel.Result? = null
     private var smsChannelRef: MethodChannel? = null
+    private var pendingWallpaperResult: MethodChannel.Result? = null
     private var smsObserver: ContentObserver? = null
 
     override fun onDestroy() {
@@ -189,6 +190,54 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { result.success(copied) }
             }.start()
         }
+        if (requestCode == REQUEST_CODE_PICK_WALLPAPER) {
+            val result = pendingWallpaperResult
+            pendingWallpaperResult = null
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (result == null) return
+            if (uri == null) {
+                result.success(null)
+                return
+            }
+            Thread {
+                val copied = copyPickedWallpaper(uri)
+                runOnUiThread { result.success(copied) }
+            }.start()
+        }
+    }
+
+    private fun pickWallpaper(result: MethodChannel.Result) {
+        if (pendingWallpaperResult != null) {
+            result.error("BUSY", "A wallpaper pick is already in progress", null)
+            return
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        pendingWallpaperResult = result
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_CODE_PICK_WALLPAPER)
+        } catch (e: Exception) {
+            pendingWallpaperResult = null
+            result.success(null)
+        }
+    }
+
+    /** Copy a picked image into filesDir/wallpapers/ (old ones removed). */
+    private fun copyPickedWallpaper(uri: Uri): Map<String, Any?>? {
+        return try {
+            val dir = File(filesDir, "wallpapers")
+            if (!dir.exists()) dir.mkdirs()
+            dir.listFiles()?.forEach { it.delete() }
+            val dest = File(dir, "wallpaper_${System.currentTimeMillis()}.img")
+            val input = contentResolver.openInputStream(uri) ?: return null
+            input.use { stream -> dest.outputStream().use { out -> stream.copyTo(out) } }
+            mapOf<String, Any?>("path" to dest.absolutePath)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     // ------------------------------------------------------------------
@@ -210,8 +259,103 @@ class MainActivity : FlutterActivity() {
      * appear. Widening this to Telephony.Sms.CONTENT_URI (all types) is a
      * small follow-up if Saeed wants sent-only threads listed.
      */
+    private fun phoneKey(number: String): String {
+        val d = number.filter { it.isDigit() }
+        return if (d.length > 9) d.takeLast(9) else d
+    }
+
+    /** One query for all contact names, cached for two minutes. */
+    private fun contactNames(): Map<String, String> {
+        if (!hasPermission(Manifest.permission.READ_CONTACTS)) return emptyMap()
+        val now = System.currentTimeMillis()
+        if (now - contactMapAt < 120_000 && contactMap.isNotEmpty()) return contactMap
+        val map = HashMap<String, String>()
+        try {
+            contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                null, null, null
+            )?.use { c ->
+                val nI = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val pI = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (c.moveToNext()) {
+                    val num = c.getString(pI) ?: continue
+                    val name = c.getString(nI) ?: continue
+                    val key = phoneKey(num)
+                    if (key.isNotEmpty()) map.putIfAbsent(key, name)
+                }
+            }
+        } catch (e: Exception) {}
+        contactMap = map
+        contactMapAt = now
+        return map
+    }
+
+    /**
+     * Fast path: the provider's own conversation table (one row per
+     * thread) + canonical addresses, instead of scanning every SMS.
+     */
+    private fun getThreadsFast(): List<Map<String, Any?>>? {
+        return try {
+            val addrById = HashMap<Long, String>()
+            contentResolver.query(
+                Uri.parse("content://mms-sms/canonical-addresses"),
+                arrayOf("_id", "address"), null, null, null
+            )?.use { c ->
+                while (c.moveToNext()) addrById[c.getLong(0)] = c.getString(1) ?: ""
+            } ?: return null
+            val unreadByThread = HashMap<Long, Int>()
+            contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                arrayOf(Telephony.Sms.THREAD_ID),
+                "${Telephony.Sms.READ} = 0", null, null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val t = c.getLong(0)
+                    unreadByThread[t] = (unreadByThread[t] ?: 0) + 1
+                }
+            }
+            val names = contactNames()
+            val out = ArrayList<Map<String, Any?>>()
+            contentResolver.query(
+                Uri.parse("content://mms-sms/conversations?simple=true"),
+                arrayOf("_id", "date", "recipient_ids", "snippet", "message_count"),
+                null, null, "date DESC"
+            )?.use { c ->
+                while (c.moveToNext() && out.size < MAX_THREADS) {
+                    if (c.getInt(4) <= 0) continue
+                    val threadId = c.getLong(0)
+                    val ids = (c.getString(2) ?: "").trim().split(" ")
+                        .mapNotNull { it.toLongOrNull() }
+                    val address = ids.mapNotNull { addrById[it] }
+                        .filter { it.isNotEmpty() }.joinToString(", ")
+                    if (address.isEmpty()) continue
+                    val first = address.substringBefore(",")
+                    out.add(
+                        mapOf(
+                            "threadId" to threadId,
+                            "address" to address,
+                            "name" to (names[phoneKey(first)] ?: ""),
+                            "body" to (c.getString(3) ?: ""),
+                            "date" to c.getLong(1),
+                            "mine" to false,
+                            "unread" to (unreadByThread[threadId] ?: 0)
+                        )
+                    )
+                }
+            } ?: return null
+            if (out.isEmpty()) null else out
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun getThreads(): List<Map<String, Any?>> {
         if (!hasPermission(Manifest.permission.READ_SMS)) return emptyList()
+        getThreadsFast()?.let { return it }
         return try {
             val canReadContacts = hasPermission(Manifest.permission.READ_CONTACTS)
             val nameCache = HashMap<String, String?>()
@@ -255,7 +399,9 @@ class MainActivity : FlutterActivity() {
             }
             latest.map { (threadId, acc) ->
                 val name = if (canReadContacts && acc.address.isNotEmpty()) {
-                    nameCache.getOrPut(acc.address) { lookupContactName(acc.address) }
+                    nameCache.getOrPut(acc.address) {
+                        contactNames()[phoneKey(acc.address)] ?: lookupContactName(acc.address)
+                    }
                 } else null
                 mapOf<String, Any?>(
                     "threadId" to threadId,
@@ -862,6 +1008,7 @@ class MainActivity : FlutterActivity() {
                         clearPin(prefs, call.argument<String>("scope"))
                     )
                     "pickFont" -> pickFont(result)
+                    "pickWallpaper" -> pickWallpaper(result)
                     "set" -> {
                         val key = call.argument<String>("key")
                         val value = call.argument<Any>("value")
@@ -973,6 +1120,11 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_CODE_PERMISSION = 2601
         private const val REQUEST_CODE_ROLE_SMS = 2602
         private const val REQUEST_CODE_PICK_FONT = 2603
+        private const val REQUEST_CODE_PICK_WALLPAPER = 2604
+
+        // number (last 9 digits) -> contact name, refreshed at most every 2 min
+        @Volatile private var contactMap: Map<String, String> = emptyMap()
+        @Volatile private var contactMapAt = 0L
         private const val MAX_THREADS = 500
         private const val MAX_SCAN_ROWS = 20000
         private const val MAX_MESSAGES = 2000

@@ -1,0 +1,902 @@
+part of 'main.dart';
+
+// ---------------------------------------------------------------------------
+// Home (iOS 26 Messages): glass Settings button · centered title · glass
+// Filter button, optional pinned avatars row, rounded thread cards, and ONE
+// floating glass dock at the bottom: live search pill + compose button.
+// No tab bar: Contacts and Trash live in the filter popup, Settings in the
+// header button.
+// ---------------------------------------------------------------------------
+
+enum HomeFilter { all, unread, otp, service, spam, archived }
+
+class Shell extends StatefulWidget {
+  final AppSettings settings;
+  const Shell({super.key, required this.settings});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
+  bool _appUnlocked = false;
+  bool _lockChecked = false;
+  List<SmsThread> threads = [];
+  List<SmsContact> get contacts => deviceContacts;
+  StreamSubscription<void>? _changesSub;
+  Timer? _debounce;
+
+  HomeFilter filter = HomeFilter.all;
+  String query = '';
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  final _filterKey = GlobalKey();
+
+  bool _loadedOnce = false;
+  bool _loading = false;
+  bool _reloadQueued = false;
+  String _signature = '';
+
+  DateTime? _contactsLoadedAt;
+  bool? _contactsGranted;
+
+  /// Threads the user just read here: address -> epoch ms. Keeps the
+  /// unread dot off while the provider catches up with markRead.
+  final _locallyRead = <String, int>{};
+
+  AppSettings get s => widget.settings;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _changesSub = SmsBridge.changes.stream.listen((_) {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 400), _loadRealThreads);
+    });
+    _checkAppLock();
+    _bootstrap();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _changesSub?.cancel();
+    _debounce?.cancel();
+    _search.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadRealThreads();
+      _maybeReloadContacts();
+    }
+  }
+
+  /// First run: ask to become the default SMS app (Android then grants the
+  /// SMS permissions), then contacts and notifications, then load data.
+  Future<void> _bootstrap() async {
+    await Future.wait([_loadRealThreads(), _maybeReloadContacts(force: true)]);
+    if (!await SmsBridge.isDefaultSmsApp()) {
+      await SmsBridge.requestDefaultSmsApp();
+    }
+    if (!await PermissionBridge.check('sms_read')) {
+      await PermissionBridge.request('sms_read');
+    }
+    if (!await PermissionBridge.check('contacts')) {
+      await PermissionBridge.request('contacts');
+    }
+    if (!await PermissionBridge.check('notifications')) {
+      await PermissionBridge.request('notifications');
+    }
+    await Future.wait([_loadRealThreads(), _maybeReloadContacts()]);
+  }
+
+  /// Contacts reload only on start, when the contacts permission changed,
+  /// or when the last load is older than 5 minutes — not on every resume.
+  Future<void> _maybeReloadContacts({bool force = false}) async {
+    final granted = await PermissionBridge.check('contacts');
+    final stale = _contactsLoadedAt == null ||
+        DateTime.now().difference(_contactsLoadedAt!) >
+            const Duration(minutes: 5);
+    if (!force && granted == _contactsGranted && !stale) return;
+    _contactsGranted = granted;
+    final raw = await SmsBridge.getContacts();
+    _contactsLoadedAt = DateTime.now();
+    // Home does not draw contacts, so no setState here.
+    deviceContacts = [
+      for (var i = 0; i < raw.length; i++) contactFromMap(raw[i], i),
+    ];
+  }
+
+  Future<void> _checkAppLock() async {
+    // Give settings a moment to load from SharedPreferences.
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (!mounted) return;
+    final has = s.appLock && await SettingsBridge.hasPin('app');
+    if (!mounted) return;
+    setState(() {
+      _lockChecked = true;
+      _appUnlocked = !has;
+    });
+  }
+
+  /// Reads real SMS threads from the provider. The current list stays on
+  /// screen until the new one has arrived (no clearing / empty flash), and
+  /// nothing is rebuilt when the data did not change.
+  Future<void> _loadRealThreads() async {
+    if (_loading) {
+      _reloadQueued = true;
+      return;
+    }
+    _loading = true;
+    try {
+      var raw = await SmsBridge.getThreads();
+      if (raw.isEmpty && threads.isNotEmpty) {
+        // A transient empty answer (provider busy) must not wipe the list.
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        raw = await SmsBridge.getThreads();
+      }
+      if (!mounted) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _locallyRead.removeWhere((_, at) => now - at > 15000);
+      final next = <SmsThread>[];
+      for (var i = 0; i < raw.length; i++) {
+        final th = threadFromMap(raw[i], i, s.t, dateFormat: s.dateFormat);
+        if (th.messages.isNotEmpty && isTrashed(th.address, th.last)) continue;
+        s.applyFlags(th);
+        if (_locallyRead.containsKey(th.address)) th.unread = 0;
+        next.add(th);
+      }
+      // Keep brand-new conversations the user opened but has not texted yet.
+      for (final th in threads) {
+        if (th.threadId < 0 &&
+            th.messages.isEmpty &&
+            !next.any((n) => n.address == th.address)) {
+          next.add(th);
+        }
+      }
+      final sig = _sig(next);
+      if (sig == _signature && _loadedOnce) return;
+      setState(() {
+        threads = next;
+        _signature = sig;
+        _loadedOnce = true;
+      });
+    } finally {
+      _loading = false;
+      if (_reloadQueued) {
+        _reloadQueued = false;
+        unawaited(_loadRealThreads());
+      }
+    }
+  }
+
+  static String _sig(List<SmsThread> list) {
+    final b = StringBuffer();
+    for (final th in list) {
+      b
+        ..write(th.id)
+        ..write('|')
+        ..write(th.lastDate)
+        ..write('|')
+        ..write(th.unread)
+        ..write('|')
+        ..write(th.messages.isEmpty ? '' : th.last.text.hashCode)
+        ..write(th.pinned ? 'p' : '')
+        ..write(th.archived ? 'a' : '')
+        ..write(th.muted ? 'm' : '')
+        ..write(';');
+    }
+    return b.toString();
+  }
+
+  /// Opens a conversation; on return the row updates instantly from the
+  /// thread object the conversation mutated, then data reloads quietly.
+  Future<void> _open(SmsThread thread) async {
+    FocusScope.of(context).unfocus();
+    await openConversation(context, s, thread);
+    if (!mounted) return;
+    if (thread.unread == 0) {
+      _locallyRead[thread.address] = DateTime.now().millisecondsSinceEpoch;
+    }
+    if (thread.messages.isNotEmpty && thread.last.date > thread.lastDate) {
+      thread.lastDate = thread.last.date;
+    }
+    if (threads.isNotEmpty &&
+        threads.first != thread &&
+        threads.contains(thread) &&
+        thread.lastDate >= threads.first.lastDate) {
+      threads.remove(thread);
+      threads.insert(0, thread);
+    }
+    _signature = ''; // let the background reload apply provider state
+    setState(() {});
+    unawaited(_loadRealThreads());
+  }
+
+  Future<void> _openNewMessage() async {
+    FocusScope.of(context).unfocus();
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => NewMessagePage(
+            settings: s, threads: threads, contacts: contacts),
+      ),
+    );
+    if (!mounted) return;
+    _signature = '';
+    setState(() {}); // a thread may have been created
+    unawaited(_loadRealThreads());
+  }
+
+  Future<void> _openSettings() async {
+    FocusScope.of(context).unfocus();
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) =>
+            SettingsPage(settings: s, threads: threads, contacts: contacts)));
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openContacts() async {
+    FocusScope.of(context).unfocus();
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) =>
+            ContactsPage(settings: s, threads: threads, contacts: contacts)));
+    if (!mounted) return;
+    setState(() {});
+    unawaited(_loadRealThreads());
+  }
+
+  Future<void> _openTrash() async {
+    FocusScope.of(context).unfocus();
+    await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => TrashPage(settings: s, threads: threads)));
+    if (!mounted) return;
+    _signature = '';
+    setState(() {});
+    unawaited(_loadRealThreads());
+  }
+
+  // ---- Filtering ----
+
+  bool _isBlocked(SmsThread th) => s.blockedAddresses.contains(th.address);
+
+  List<SmsThread> _visible() {
+    final q = query.trim().toLowerCase();
+    return threads.where((th) {
+      if (_isBlocked(th)) return false;
+      final spam = s.isSpam(th);
+      final searchingAll = q.isNotEmpty && filter == HomeFilter.all;
+      final byFilter = switch (filter) {
+        HomeFilter.all => searchingAll || (!th.archived && !spam),
+        HomeFilter.unread => th.unread > 0 && !spam,
+        HomeFilter.otp => th.category == SmsCategory.otp && !spam,
+        HomeFilter.service => th.category == SmsCategory.service && !spam,
+        HomeFilter.spam => spam,
+        HomeFilter.archived => th.archived,
+      };
+      if (!byFilter) return false;
+      if (q.isEmpty) return true;
+      final lastText = th.messages.isEmpty ? '' : th.last.text.toLowerCase();
+      return th.displayName.toLowerCase().contains(q) ||
+          th.address.contains(q) ||
+          lastText.contains(q);
+    }).toList();
+  }
+
+  String _filterLabel(HomeFilter f) {
+    final t = s.t;
+    return switch (f) {
+      HomeFilter.all => t.allMessages,
+      HomeFilter.unread => t.unread,
+      HomeFilter.otp => t.otpCodes,
+      HomeFilter.service => t.serviceMessages,
+      HomeFilter.spam => t.spam,
+      HomeFilter.archived => t.archived,
+    };
+  }
+
+  int _count(bool Function(SmsThread) test) =>
+      threads.where((th) => !_isBlocked(th) && test(th)).length;
+
+  void _openFilterMenu() {
+    final t = s.t;
+    void pick(HomeFilter f) => setState(() => filter = f);
+    final unreadCount =
+        _count((th) => th.unread > 0 && !s.isSpam(th));
+    final spamCount = _count(s.isSpam);
+    showGlassMenu(context, s, anchor: rectOf(_filterKey), items: [
+      GlassMenuItem(
+        icon: Icons.chat_bubble_outline_rounded,
+        label: t.allMessages,
+        checked: filter == HomeFilter.all,
+        onTap: () => pick(HomeFilter.all),
+      ),
+      GlassMenuItem(
+        icon: Icons.key_rounded,
+        label: t.otpCodes,
+        checked: filter == HomeFilter.otp,
+        onTap: () => pick(HomeFilter.otp),
+      ),
+      GlassMenuItem(
+        icon: Icons.storefront_outlined,
+        label: t.serviceMessages,
+        checked: filter == HomeFilter.service,
+        onTap: () => pick(HomeFilter.service),
+      ),
+      GlassMenuItem(
+        icon: Icons.report_gmailerrorred_rounded,
+        label: t.spam,
+        trailing: spamCount > 0 ? '$spamCount' : null,
+        checked: filter == HomeFilter.spam,
+        onTap: () => pick(HomeFilter.spam),
+      ),
+      GlassMenuItem(
+        icon: Icons.archive_outlined,
+        label: t.archived,
+        checked: filter == HomeFilter.archived,
+        onTap: () => pick(HomeFilter.archived),
+      ),
+      GlassMenuItem(
+        section: t.filterBy,
+        dividerBefore: true,
+        icon: Icons.mark_chat_unread_outlined,
+        label: t.unread,
+        trailing: unreadCount > 0 ? '$unreadCount' : null,
+        checked: filter == HomeFilter.unread,
+        onTap: () => pick(HomeFilter.unread),
+      ),
+      GlassMenuItem(
+        dividerBefore: true,
+        icon: Icons.people_outline_rounded,
+        label: t.contacts,
+        onTap: _openContacts,
+      ),
+      GlassMenuItem(
+        icon: Icons.delete_outline_rounded,
+        label: t.trash,
+        trailing: store.trash.isEmpty ? null : '${store.trash.length}',
+        onTap: _openTrash,
+      ),
+    ]);
+  }
+
+  // ---- Thread actions (long-press menu) ----
+
+  Future<List<SmsMessage>> _allMessages(SmsThread th) async {
+    if (th.threadId < 0 && th.address.isEmpty) return [...th.messages];
+    final raw = await SmsBridge.getMessages(th.threadId, th.address);
+    if (raw.isEmpty) return [...th.messages];
+    return [
+      for (final m in raw) messageFromMap(m, s.t, s.dateFormat),
+    ].where((m) => !isTrashed(th.address, m)).toList();
+  }
+
+  void _threadMenu(SmsThread thread) {
+    final t = s.t;
+    final locked = s.lockedThreadIds.contains(thread.id);
+    final blocked = s.blockedAddresses.contains(thread.address);
+    final spam = s.isSpam(thread);
+    showGlassMenu(context, s, title: thread.displayName, items: [
+      if (thread.unread > 0)
+        GlassMenuItem(
+          icon: Icons.mark_chat_read_outlined,
+          label: t.markRead,
+          onTap: () {
+            if (thread.threadId > 0) SmsBridge.markRead(thread.threadId);
+            _locallyRead[thread.address] =
+                DateTime.now().millisecondsSinceEpoch;
+            setState(() => thread.unread = 0);
+          },
+        ),
+      GlassMenuItem(
+        icon: Icons.push_pin_outlined,
+        label: thread.pinned ? t.unpin : t.pin,
+        onTap: () {
+          s.togglePinned(thread.address);
+          setState(() => thread.pinned = !thread.pinned);
+        },
+      ),
+      GlassMenuItem(
+        icon: thread.muted
+            ? Icons.notifications_active_outlined
+            : Icons.notifications_off_outlined,
+        label: thread.muted ? t.unmute : t.mute,
+        onTap: () {
+          s.toggleMuted(thread.address);
+          setState(() => thread.muted = !thread.muted);
+        },
+      ),
+      GlassMenuItem(
+        icon: thread.archived
+            ? Icons.unarchive_outlined
+            : Icons.archive_outlined,
+        label: thread.archived ? t.unarchive : t.archive,
+        onTap: () {
+          s.toggleArchived(thread.address);
+          setState(() => thread.archived = !thread.archived);
+        },
+      ),
+      GlassMenuItem(
+        icon: Icons.report_gmailerrorred_rounded,
+        label: spam ? t.notSpam : t.markSpam,
+        onTap: () {
+          s.toggleSpam(thread.address);
+          setState(() {});
+        },
+      ),
+      GlassMenuItem(
+        icon: locked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+        label: locked ? t.unlockConversation : t.lockConversation,
+        onTap: () async {
+          if (!locked && !await SettingsBridge.hasPin(thread.id)) {
+            if (!mounted) return;
+            final pin = await showSetPinDialog(context, s);
+            if (pin == null) return;
+            await SettingsBridge.setPin(thread.id, pin);
+          }
+          s.toggleThreadLocked(thread.id);
+          if (mounted) setState(() {});
+        },
+      ),
+      GlassMenuItem(
+        icon: Icons.block_rounded,
+        label: blocked ? t.unblock : t.block,
+        onTap: () {
+          s.toggleBlocked(thread.address);
+          setState(() {});
+          if (!blocked) _toast(context, t.blockedContacts);
+        },
+      ),
+      GlassMenuItem(
+        dividerBefore: true,
+        icon: Icons.delete_outline_rounded,
+        label: t.delete,
+        destructive: true,
+        onTap: () async {
+          final all = await _allMessages(thread);
+          for (final m in all) {
+            store.moveToTrash(thread, m);
+          }
+          if (!mounted) return;
+          setState(() => threads.remove(thread));
+          _toast(context, t.deletedToTrash);
+        },
+      ),
+      GlassMenuItem(
+        icon: Icons.delete_forever_outlined,
+        label: t.deleteForever,
+        destructive: true,
+        onTap: () async {
+          final ok = await showGlassConfirm(context, s,
+              title: t.deleteForever, body: t.permanentDeleteConfirm);
+          if (!ok) return;
+          final all = await _allMessages(thread);
+          for (final m in all) {
+            await SmsBridge.deleteSms(thread.address, m.text);
+          }
+          if (!mounted) return;
+          setState(() => threads.remove(thread));
+        },
+      ),
+    ]);
+  }
+
+  // ---- Build ----
+
+  @override
+  Widget build(BuildContext context) {
+    final t = s.t;
+    if (_lockChecked && !_appUnlocked) {
+      return PinGatePage(
+          settings: s,
+          scope: 'app',
+          title: t.appName,
+          onUnlocked: () => setState(() => _appUnlocked = true));
+    }
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final visible = _visible();
+    final showPinnedRow =
+        filter == HomeFilter.all && query.trim().isEmpty;
+    final pinned = showPinnedRow
+        ? visible.where((th) => th.pinned).toList()
+        : const <SmsThread>[];
+    // Pinned float to the top (partition, not sort — keeps provider order).
+    final rows = showPinnedRow && pinned.isNotEmpty
+        ? visible.where((th) => !th.pinned).toList()
+        : [
+            ...visible.where((th) => th.pinned),
+            ...visible.where((th) => !th.pinned),
+          ];
+    final bottomPad = 92 + MediaQuery.paddingOf(context).bottom;
+
+    return Scaffold(
+      body: Stack(
+        children: [
+          Positioned.fill(child: Wallpaper(s: s)),
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _header(dark),
+                Expanded(
+                  child: CustomScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    slivers: [
+                      const SliverToBoxAdapter(child: SizedBox(height: 4)),
+                      if (pinned.isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: RepaintBoundary(
+                              child: _pinnedRow(pinned, dark)),
+                        ),
+                      if (_loadedOnce && rows.isEmpty && pinned.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: bottomPad),
+                            child: emptyState(
+                                Icons.chat_bubble_outline_rounded,
+                                query.trim().isEmpty
+                                    ? t.noMessages
+                                    : t.noResults,
+                                dark),
+                          ),
+                        ),
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, i) {
+                            final th = rows[i];
+                            return KeyedSubtree(
+                              key: ValueKey(th.id),
+                              child: _tile(th, dark,
+                                  showPin: pinned.isEmpty && th.pinned),
+                            );
+                          },
+                          childCount: rows.length,
+                          findChildIndexCallback: (key) {
+                            if (key is! ValueKey<String>) return null;
+                            final i = rows.indexWhere((th) => th.id == key.value);
+                            return i < 0 ? null : i;
+                          },
+                        ),
+                      ),
+                      SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Positioned(left: 0, right: 0, bottom: 0, child: _dock(dark)),
+        ],
+      ),
+    );
+  }
+
+  Widget _header(bool dark) {
+    final t = s.t;
+    final fg = Skin.fg(dark);
+    final active = filter != HomeFilter.all;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            GlassCircleButton(
+              icon: Icons.settings_outlined,
+              dark: dark,
+              intensity: s.glass,
+              tooltip: t.settings,
+              onTap: _openSettings,
+            ),
+            Expanded(
+              child: GestureDetector(
+                onTap: active ? () => setState(() => filter = HomeFilter.all) : null,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(t.messages,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: fg,
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w800)),
+                    if (active)
+                      Text(_filterLabel(filter),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: s.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+            ),
+            GlassCircleButton(
+              key: _filterKey,
+              icon: Icons.filter_list_rounded,
+              dark: dark,
+              intensity: s.glass,
+              tooltip: t.filterBy,
+              iconColor: active ? s.accent : null,
+              onTap: _openFilterMenu,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _dock(bool dark) {
+    final t = s.t;
+    final grey = Skin.secondary(dark);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: GlassChrome(
+                  dark: dark,
+                  intensity: s.glass,
+                  padding: const EdgeInsetsDirectional.only(start: 14, end: 8),
+                  child: Row(
+                    children: [
+                      Icon(Icons.search_rounded, size: 21, color: grey),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _search,
+                          focusNode: _searchFocus,
+                          textInputAction: TextInputAction.search,
+                          style: TextStyle(color: Skin.fg(dark), fontSize: 16),
+                          cursorColor: s.accent,
+                          decoration: InputDecoration(
+                            hintText: t.searchShort,
+                            hintStyle: TextStyle(color: grey, fontSize: 16),
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                          onChanged: (v) => setState(() => query = v),
+                        ),
+                      ),
+                      if (query.isNotEmpty)
+                        GestureDetector(
+                          onTap: () {
+                            _search.clear();
+                            setState(() => query = '');
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(Icons.cancel_rounded,
+                                size: 18, color: grey),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            GlassCircleButton(
+              icon: Icons.edit_square,
+              size: 48,
+              iconSize: 21,
+              dark: dark,
+              intensity: s.glass,
+              tooltip: t.newMessage,
+              onTap: _openNewMessage,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pinnedRow(List<SmsThread> pinned, bool dark) {
+    Widget item(SmsThread th) => SizedBox(
+          width: 88,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _open(th),
+            onLongPress: () => _threadMenu(th),
+            child: Column(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Avatar(
+                        initials: th.initials,
+                        colors: th.avatarColors,
+                        size: 72,
+                        person: th.name.isEmpty),
+                    if (th.unread > 0)
+                      PositionedDirectional(
+                        start: 2,
+                        top: 2,
+                        child: Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            color: s.accent,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: dark ? Colors.black : Colors.white,
+                                width: 2),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(th.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: nameDirOf(th.displayName),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: Skin.secondary(dark),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600)),
+              ],
+            ),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 10),
+      child: LayoutBuilder(builder: (context, c) {
+        if (pinned.length * 92.0 + 24 <= c.maxWidth) {
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [for (final th in pinned) item(th)],
+          );
+        }
+        return SizedBox(
+          height: 104,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            itemCount: pinned.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 4),
+            itemBuilder: (_, i) => item(pinned[i]),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _tile(SmsThread th, bool dark, {bool showPin = false}) {
+    final fg = Skin.fg(dark);
+    final grey = Skin.secondary(dark);
+    final unread = th.unread > 0;
+    final preview =
+        th.messages.isEmpty ? '' : th.last.text.replaceAll('\n', ' ');
+    final time = th.messages.isEmpty
+        ? ''
+        : (th.last.date > 0
+            ? formatSmsDate(th.last.date, s.t, dateFormat: s.dateFormat)
+            : th.last.time);
+    final radius = BorderRadius.circular(20);
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Skin.cardFill(dark),
+            borderRadius: radius,
+            border: Skin.cardBorder(dark),
+            boxShadow: Skin.cardShadow(dark),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: () => _open(th),
+              onLongPress: () => _threadMenu(th),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(2, 11, 12, 11),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      child: unread
+                          ? Center(
+                              child: Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                    color: Skin.neon ? Skin.neonCyan : s.accent,
+                                    shape: BoxShape.circle),
+                              ),
+                            )
+                          : null,
+                    ),
+                    Avatar(
+                        initials: th.initials,
+                        colors: th.avatarColors,
+                        size: 48,
+                        person: th.name.isEmpty),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(th.displayName,
+                                    textDirection: nameDirOf(th.displayName),
+                                    textAlign: layoutStart(context),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        color: fg,
+                                        fontSize: 16.5,
+                                        fontWeight: FontWeight.w800)),
+                              ),
+                              if (showPin)
+                                Padding(
+                                  padding:
+                                      const EdgeInsetsDirectional.only(start: 4),
+                                  child: Icon(Icons.push_pin_rounded,
+                                      size: 14, color: grey),
+                                ),
+                              if (th.muted)
+                                Padding(
+                                  padding:
+                                      const EdgeInsetsDirectional.only(start: 4),
+                                  child: Icon(Icons.notifications_off_rounded,
+                                      size: 14, color: grey),
+                                ),
+                              const SizedBox(width: 6),
+                              Text(time,
+                                  style: TextStyle(
+                                      color: grey,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w500)),
+                              Icon(Icons.chevron_right_rounded,
+                                  size: 20,
+                                  color: grey.withValues(alpha: 0.7)),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            preview,
+                            textDirection: textDirOf(preview),
+                            textAlign: layoutStart(context),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: unread
+                                    ? fg.withValues(alpha: 0.82)
+                                    : grey,
+                                fontSize: 14.5,
+                                height: 1.35,
+                                fontWeight:
+                                    unread ? FontWeight.w600 : FontWeight.w400),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
