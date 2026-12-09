@@ -30,7 +30,7 @@ class HeadlessSmsSendService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
-            if (intent?.action == Telephony.Sms.Intents.ACTION_RESPOND_VIA_MESSAGE) {
+            if (intent?.action == "android.intent.action.RESPOND_VIA_MESSAGE") {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                 val recipients = parseRecipients(intent.data)
                 if (!text.isNullOrEmpty() && recipients.isNotEmpty()) {
