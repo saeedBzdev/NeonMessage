@@ -1,10 +1,8 @@
 package com.saeedbz.neonmessage
 
 import android.content.BroadcastReceiver
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.provider.Telephony
 
 /**
@@ -46,59 +44,33 @@ class SmsReceiver : BroadcastReceiver() {
             intent.getIntExtra("subscription", -1)
         )
 
-        // RoleManager (Android 10+) first, getDefaultSmsPackage as fallback:
-        // on HyperOS/MIUI getDefaultSmsPackage alone can disagree with the
-        // role actually held.
-        val isDefault = SmsRole.isDefault(context)
-
-        for ((sender, bodyBuilder) in bySender) {
-            val body = bodyBuilder.toString()
-
-            var msgId = -1L
-            var threadId = -1L
-            if (isDefault) {
-                try {
-                    val values = ContentValues().apply {
-                        put(Telephony.Sms.Inbox.ADDRESS, sender)
-                        put(Telephony.Sms.Inbox.BODY, body)
-                        put(Telephony.Sms.Inbox.DATE, timestamp)
-                        put(Telephony.Sms.Inbox.READ, 0)
-                        put(Telephony.Sms.Inbox.SEEN, 0)
-                    }
-                    if (subId >= 0) {
-                        values.put(Telephony.Sms.SUBSCRIPTION_ID, subId)
-                    }
-                    var uri: Uri? = try {
-                        context.contentResolver.insert(
-                            Telephony.Sms.Inbox.CONTENT_URI,
-                            values
-                        )
+        // No default-app gate: Android only delivers SMS_DELIVER to the
+        // default SMS app, so receiving it proves we hold the role (the
+        // RoleManager / getDefaultSmsPackage checks are unreliable on
+        // HyperOS and made 1.3.1/1.3.2 skip the insert). Provider work runs
+        // off the main thread via goAsync.
+        val app = context.applicationContext
+        val pending = goAsync()
+        Thread {
+            try {
+                for ((sender, bodyBuilder) in bySender) {
+                    val body = bodyBuilder.toString()
+                    val (msgId, threadId) = try {
+                        SmsStore.storeIncoming(app, sender, body, timestamp, subId)
                     } catch (e: Exception) {
-                        null
+                        android.util.Log.w(SmsStore.TAG, "storeIncoming failed: ${e.javaClass.simpleName}")
+                        -1L to -1L
                     }
-                    if (uri == null && values.containsKey(Telephony.Sms.SUBSCRIPTION_ID)) {
-                        // Some providers reject the column; retry without it.
-                        values.remove(Telephony.Sms.SUBSCRIPTION_ID)
-                        uri = context.contentResolver.insert(
-                            Telephony.Sms.Inbox.CONTENT_URI,
-                            values
-                        )
-                    }
-                    if (uri != null) {
-                        msgId = uri.lastPathSegment?.toLongOrNull() ?: -1L
-                        context.contentResolver.query(
-                            uri, arrayOf(Telephony.Sms.THREAD_ID), null, null, null
-                        )?.use { c -> if (c.moveToFirst()) threadId = c.getLong(0) }
-                    }
-                } catch (e: Exception) {
-                    // Still notify below so the user sees the message arrived.
+                    SmsNotifier.notifyIncoming(
+                        app, sender, body, msgId, threadId, subId,
+                        withActions = true, timestamp = timestamp
+                    )
                 }
+                // Retry anything an earlier delivery could not write.
+                try { SmsStore.flushPending(app) } catch (e: Exception) {}
+            } finally {
+                pending.finish()
             }
-
-            SmsNotifier.notifyIncoming(
-                context, sender, body, msgId, threadId, subId,
-                withActions = true, timestamp = timestamp
-            )
-        }
+        }.start()
     }
 }

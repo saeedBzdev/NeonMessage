@@ -57,6 +57,35 @@ internal object SmsNotifier {
     private const val CHANNEL_ID = "neon_message_sms"
     private const val PREFS_NAME = "neon_message_settings"
 
+    /** Extra on incoming-SMS notifications whose message is stored. */
+    internal const val EXTRA_STORED = "neon_stored"
+
+    /** Content-intent extras: which conversation a tap opens. */
+    internal const val EXTRA_OPEN_ADDRESS = "neon_open_address"
+    internal const val EXTRA_OPEN_THREAD = "neon_open_thread"
+    internal const val ACTION_OPEN_THREAD = "com.saeedbz.neonmessage.OPEN_THREAD"
+
+    /**
+     * Tap target of a message notification: MainActivity with the address
+     * and thread id, so Flutter opens that chat (cold or warm start). The
+     * request code is unique per thread (per address when the thread is
+     * not known) so two senders never share/overwrite one PendingIntent.
+     */
+    internal fun openThreadIntent(context: Context, address: String, threadId: Long): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN_THREAD
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_ADDRESS, address)
+            putExtra(EXTRA_OPEN_THREAD, threadId)
+        }
+        val code = if (threadId > 0) ("t$threadId").hashCode() else ("a" + SmsStore.phoneKey(address)).hashCode()
+        return PendingIntent.getActivity(
+            context, code, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     /** Notification id used for [address] (one notification per sender). */
     fun idFor(address: String): Int = address.hashCode()
 
@@ -97,15 +126,7 @@ internal object SmsNotifier {
 
             ensureChannel(context, notifSound, notifVibrate)
 
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                idFor(title),
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val pendingIntent = openThreadIntent(context, title, threadId)
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(SMALL_ICON)
@@ -117,6 +138,9 @@ internal object SmsNotifier {
                 .setWhen(timestamp)
                 .setGroup(if (threadId > 0) "neon_thread_$threadId" else "neon_addr_$title")
                 .setContentIntent(pendingIntent)
+                // Marks notifications whose message is already stored
+                // (provider or fallback) so the 1.3.2-loss recovery skips them.
+                .addExtras(android.os.Bundle().apply { putBoolean(EXTRA_STORED, true) })
 
             // Actions in every lock-screen mode (0/1/2).
             if (withActions || msgId > 0) {

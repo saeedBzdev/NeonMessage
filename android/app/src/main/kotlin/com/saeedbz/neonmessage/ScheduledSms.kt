@@ -4,12 +4,10 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Telephony
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -159,18 +157,8 @@ internal object ScheduledSms {
             for (addr in item.address.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }) {
                 if (parts.size <= 1) sm.sendTextMessage(addr, null, item.text, null, null)
                 else sm.sendMultipartTextMessage(addr, null, parts, null, null)
-                if (SmsRole.isDefault(context)) {
-                    try {
-                        context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI,
-                            ContentValues().apply {
-                                put(Telephony.Sms.Sent.ADDRESS, addr)
-                                put(Telephony.Sms.Sent.BODY, item.text)
-                                put(Telephony.Sms.Sent.DATE, System.currentTimeMillis())
-                                put(Telephony.Sms.Sent.READ, 1)
-                                put(Telephony.Sms.Sent.SEEN, 1)
-                            })
-                    } catch (e: Exception) {}
-                }
+                // Always recorded in Sent (fallback store if the write fails).
+                SmsStore.recordSent(context, addr, item.text, item.subId)
             }
             true
         } catch (e: Exception) {

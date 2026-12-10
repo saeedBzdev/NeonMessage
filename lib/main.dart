@@ -84,10 +84,14 @@ class SmsBridge {
   /// Fires when an sms:/share intent arrived while the app was running.
   static final composeIntents = StreamController<void>.broadcast();
 
+  /// Fires when a message notification was tapped while the app was running.
+  static final openThreadIntents = StreamController<void>.broadcast();
+
   static void init() {
     _bridge.setMethodCallHandler((call) async {
       if (call.method == 'smsChanged') changes.add(null);
       if (call.method == 'composeIntent') composeIntents.add(null);
+      if (call.method == 'openThread') openThreadIntents.add(null);
       if (call.method == 'mmsResult' && call.arguments is Map) {
         final m = call.arguments as Map;
         mmsResults.add((token: '${m['token']}', ok: m['ok'] == true));
@@ -111,6 +115,10 @@ class SmsBridge {
 
   /// Pending sms:/share compose request {address, body}, or null.
   static Future<Map<String, Object?>?> takeCompose() => _map('takeCompose');
+
+  /// Pending notification tap {address, threadId}, or null.
+  static Future<Map<String, Object?>?> takeOpenThread() =>
+      _map('takeOpenThread');
 
   /// System document picker ("image" | "audio"). The file is copied into
   /// the app cache; returns {path, name, mime, size} or {error} / null.
@@ -217,9 +225,10 @@ class SmsBridge {
   static Future<List<Map<String, Object?>>> getContacts() =>
       _list('getContacts');
 
-  static Future<void> markRead(int threadId) async {
+  static Future<void> markRead(int threadId, {String address = ''}) async {
     try {
-      await _bridge.invokeMethod('markRead', {'threadId': threadId});
+      await _bridge.invokeMethod(
+          'markRead', {'threadId': threadId, 'address': address});
     } catch (_) {}
   }
 

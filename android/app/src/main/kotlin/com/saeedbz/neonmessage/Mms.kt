@@ -368,16 +368,30 @@ internal object MmsSender {
             } catch (e: Exception) {}
         }
 
-        // Persist to the MMS outbox (default SMS app only; best effort).
-        val stored: Uri? = if (SmsRole.isDefault(context)) persistOutbox(
+        // Persist to the MMS outbox. No default-app gate (unreliable on
+        // HyperOS): the provider decides. If the row could not be written
+        // for a real error (exception / null uri) a local placeholder keeps
+        // the sent message in the chat. A write AppOps rejected (fake ".../0"
+        // uri) means we are really not the default app, and then the system
+        // MMS service records the message itself — no placeholder.
+        val persisted = persistOutbox(
             context, recipients, text, subject, attachData, attachCt, attachLoc,
-            smil, tid, subscriptionId) else null
+            smil, tid, subscriptionId)
+        val stored: Uri? = persisted.uri
+        val placeholderId: Long = if (stored == null && !persisted.rejected) {
+            try {
+                SmsStore.recordSentMmsPlaceholder(context, address,
+                    listOfNotNull(subject?.takeIf { it.isNotBlank() }, text?.takeIf { it.isNotBlank() })
+                        .joinToString("\n").ifEmpty { "MMS message" }, subscriptionId)
+            } catch (e: Exception) { 0L }
+        } else 0L
 
         val intent = Intent(context, MmsSentReceiver::class.java).apply {
             action = ACTION_MMS_SENT
             putExtra("pdu_path", pduFile.absolutePath)
             putExtra("token", token)
             if (stored != null) putExtra("mms_uri", stored.toString())
+            if (placeholderId != 0L) putExtra("pending_id", placeholderId)
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
@@ -389,6 +403,7 @@ internal object MmsSender {
         } catch (e: Exception) {
             pduFile.delete()
             stored?.let { markBox(context, it, Telephony.Mms.MESSAGE_BOX_FAILED) }
+            if (placeholderId != 0L) SmsStore.setType(context, placeholderId, SmsStore.TYPE_FAILED)
             Result(false, "send_exception")
         }
     }
@@ -397,7 +412,7 @@ internal object MmsSender {
         context: Context, recipients: List<String>, text: String?, subject: String?,
         attachData: ByteArray?, attachCt: String?, attachLoc: String?,
         smil: String, tid: String, subscriptionId: Int
-    ): Uri? {
+    ): Persisted {
         return try {
             val cr = context.contentResolver
             val threadId = Telephony.Threads.getOrCreateThreadId(context, recipients.toSet())
@@ -429,8 +444,15 @@ internal object MmsSender {
                 v.remove(Telephony.Mms.SUBSCRIPTION_ID)
                 cr.insert(Telephony.Mms.Outbox.CONTENT_URI, v)
             }
-            val uri = inserted ?: return null
-            val id = uri.lastPathSegment ?: return uri
+            val uri = inserted ?: run {
+                android.util.Log.w(SmsStore.TAG, "MMS outbox insert failed: null_uri")
+                return Persisted(null, false)
+            }
+            val id = uri.lastPathSegment
+            if ((id?.toLongOrNull() ?: -1L) <= 0L) {
+                android.util.Log.w(SmsStore.TAG, "MMS outbox insert failed: rejected_uri")
+                return Persisted(null, true)
+            }
             val partUri = Uri.parse("content://mms/$id/part")
             cr.insert(partUri, ContentValues().apply {
                 put(Telephony.Mms.Part.SEQ, -1)
@@ -472,11 +494,14 @@ internal object MmsSender {
                     put(Telephony.Mms.Addr.CHARSET, 106)
                 })
             }
-            uri
+            Persisted(uri, false)
         } catch (e: Exception) {
-            null
+            android.util.Log.w(SmsStore.TAG, "MMS outbox insert failed: ${e.javaClass.simpleName}")
+            Persisted(null, false)
         }
     }
+
+    private class Persisted(val uri: Uri?, val rejected: Boolean)
 
     fun markBox(context: Context, uri: Uri, box: Int) {
         try {
@@ -506,6 +531,8 @@ class MmsSentReceiver : BroadcastReceiver() {
             MmsSender.markBox(context, Uri.parse(it),
                 if (ok) Telephony.Mms.MESSAGE_BOX_SENT else Telephony.Mms.MESSAGE_BOX_FAILED)
         }
+        val pendingId = intent.getLongExtra("pending_id", 0L)
+        if (pendingId != 0L && !ok) SmsStore.setType(context, pendingId, SmsStore.TYPE_FAILED)
         val token = intent.getStringExtra("token") ?: return
         Handler(Looper.getMainLooper()).post {
             try { MmsSender.listener?.invoke(token, ok) } catch (e: Exception) {}

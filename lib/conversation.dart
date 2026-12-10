@@ -169,7 +169,7 @@ class _ConversationPageState extends State<ConversationPage> {
         th.lastDate = th.last.date;
       }
     });
-    if (th.threadId > 0) SmsBridge.markRead(th.threadId);
+    SmsBridge.markRead(th.threadId, address: th.address);
   }
 
   Future<void> _loadScheduled() async {

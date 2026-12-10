@@ -76,9 +76,14 @@ class MainActivity : FlutterActivity() {
     private var pendingPhotoResult: MethodChannel.Result? = null
     private var pendingPhotoFile: File? = null
 
+    private var pendingOpen: Map<String, Any?>? = null
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         captureCompose(intent)
+        // Cold start from a notification tap: Dart asks for it with
+        // takeOpenThread once the home screen is up.
+        if (savedInstanceState == null) captureOpen(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -87,6 +92,57 @@ class MainActivity : FlutterActivity() {
         if (captureCompose(intent)) {
             try { smsChannelRef?.invokeMethod("composeIntent", null) } catch (e: Exception) {}
         }
+        // Warm start from a notification tap.
+        if (captureOpen(intent)) {
+            try { smsChannelRef?.invokeMethod("openThread", null) } catch (e: Exception) {}
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncPendingAsync()
+        // The list also reloads on Dart's own resume event; this covers a
+        // change that happened while the engine was paused.
+        try { smsChannelRef?.invokeMethod("smsChanged", null) } catch (e: Exception) {}
+    }
+
+    /**
+     * Retries the fallback store into the provider and rescues messages
+     * that 1.3.1/1.3.2 only notified, off the main thread. Dart is told to
+     * reload when anything changed (SmsStore.listener / content observer).
+     */
+    private fun syncPendingAsync() {
+        val app = applicationContext
+        Thread {
+            try { SmsStore.recoverFromNotifications(app) } catch (e: Exception) {}
+            try { SmsStore.flushPending(app) } catch (e: Exception) {}
+        }.start()
+    }
+
+    /** Notification tap extras (SmsNotifier.openThreadIntent). */
+    private fun captureOpen(i: Intent?): Boolean {
+        if (i == null || !i.hasExtra(SmsNotifier.EXTRA_OPEN_ADDRESS)) return false
+        val address = i.getStringExtra(SmsNotifier.EXTRA_OPEN_ADDRESS) ?: ""
+        val threadId = i.getLongExtra(SmsNotifier.EXTRA_OPEN_THREAD, -1L)
+        i.removeExtra(SmsNotifier.EXTRA_OPEN_ADDRESS)
+        i.removeExtra(SmsNotifier.EXTRA_OPEN_THREAD)
+        if (address.isEmpty() && threadId <= 0) return false
+        // Thread id may be unknown at notify time; resolve it now if possible.
+        var tid = threadId
+        if (tid <= 0 && address.isNotEmpty()) {
+            try {
+                contentResolver.query(
+                    Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS),
+                    null, null, "${Telephony.Sms.DATE} DESC LIMIT 500"
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        if (SmsStore.sameAddress(c.getString(1) ?: "", address)) { tid = c.getLong(0); break }
+                    }
+                }
+            } catch (e: Exception) {}
+        }
+        pendingOpen = mapOf("address" to address, "threadId" to tid)
+        return true
     }
 
     /** Compose extras forwarded by ComposeSmsActivity (sms: links, shares). */
@@ -101,6 +157,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        SmsStore.listener = null
         smsObserver?.let { try { contentResolver.unregisterContentObserver(it) } catch (e: Exception) {} }
         smsObserver = null
         smsChannelRef = null
@@ -508,10 +565,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun deleteMms(id: Long): Boolean {
-        if (id <= 0 || !isDefaultSmsApp()) return false
+        // No default-app gate (unreliable on HyperOS): the provider decides.
+        if (id <= 0) return false
         return try {
             contentResolver.delete(Uri.parse("content://mms/$id"), null, null) > 0
         } catch (e: Exception) {
+            android.util.Log.w(SmsStore.TAG, "deleteMms failed: ${e.javaClass.simpleName}")
             false
         }
     }
@@ -629,7 +688,52 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Provider threads + messages still waiting in the fallback store
+     * (SmsStore), so a message whose provider write failed is still listed.
+     */
     private fun getThreads(): List<Map<String, Any?>> {
+        val base = getProviderThreads()
+        val pending = try { SmsStore.all(this) } catch (e: Exception) { emptyList() }
+        if (pending.isEmpty()) return base
+        return try {
+            val out = base.map { HashMap(it) }.toMutableList()
+            val names by lazy {
+                if (hasPermission(Manifest.permission.READ_CONTACTS)) contactNames() else emptyMap()
+            }
+            for ((_, group) in pending.groupBy { SmsStore.phoneKey(it.address) }) {
+                val newest = group.maxByOrNull { it.date } ?: continue
+                val unread = group.count { it.type == SmsStore.TYPE_INBOX && !it.read }
+                val row = out.firstOrNull {
+                    SmsStore.sameAddress((it["address"] as? String) ?: "", newest.address)
+                }
+                if (row != null) {
+                    if (newest.date > ((row["date"] as? Long) ?: 0L)) {
+                        row["body"] = newest.body
+                        row["date"] = newest.date
+                        row["mine"] = newest.type != SmsStore.TYPE_INBOX
+                    }
+                    row["unread"] = ((row["unread"] as? Int) ?: 0) + unread
+                } else {
+                    out.add(hashMapOf<String, Any?>(
+                        "threadId" to -1L,
+                        "address" to newest.address,
+                        "name" to (names[phoneKey(newest.address)] ?: ""),
+                        "body" to newest.body,
+                        "date" to newest.date,
+                        "mine" to (newest.type != SmsStore.TYPE_INBOX),
+                        "unread" to unread
+                    ))
+                }
+            }
+            out.sortByDescending { (it["date"] as? Long) ?: 0L }
+            out
+        } catch (e: Exception) {
+            base
+        }
+    }
+
+    private fun getProviderThreads(): List<Map<String, Any?>> {
         if (!hasPermission(Manifest.permission.READ_SMS)) return emptyList()
         getThreadsFast()?.let { return it }
         return try {
@@ -704,6 +808,24 @@ class MainActivity : FlutterActivity() {
 
     /** Every SMS of one conversation, oldest first (capped). */
     private fun getMessages(threadId: Long, address: String?): List<Map<String, Any?>> {
+        val base = getProviderMessages(threadId, address)
+        if (address.isNullOrBlank()) return base
+        val pending = try { SmsStore.forAddress(this, address) } catch (e: Exception) { emptyList() }
+        if (pending.isEmpty()) return base
+        val out = ArrayList(base)
+        for (p in pending) {
+            // A sent SMS the system recorded itself is already in [base].
+            val dup = base.any {
+                it["body"] == p.body && (it["mine"] == true) == (p.type != SmsStore.TYPE_INBOX) &&
+                    kotlin.math.abs(((it["date"] as? Long) ?: 0L) - p.date) < 10 * 60 * 1000L
+            }
+            if (!dup) out.add(p.toMessageMap())
+        }
+        out.sortBy { (it["date"] as? Long) ?: 0L }
+        return out
+    }
+
+    private fun getProviderMessages(threadId: Long, address: String?): List<Map<String, Any?>> {
         if (!hasPermission(Manifest.permission.READ_SMS)) return emptyList()
         return try {
             val (sel, args) = if (threadId > 0) {
@@ -768,8 +890,10 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Mark a conversation read (default SMS app only). */
-    private fun markRead(threadId: Long): Boolean {
-        if (threadId <= 0 || !isDefaultSmsApp()) return false
+    private fun markRead(threadId: Long, address: String?): Boolean {
+        // No default-app gate (unreliable on HyperOS): the provider decides.
+        SmsStore.markRead(this, address)
+        if (threadId <= 0) return true
         return try {
             val v = ContentValues().apply {
                 put(Telephony.Sms.READ, 1)
@@ -782,21 +906,25 @@ class MainActivity : FlutterActivity() {
             )
             true
         } catch (e: Exception) {
+            android.util.Log.w(SmsStore.TAG, "markRead failed: ${e.javaClass.simpleName}")
             false
         }
     }
 
-    /** Permanently delete SMS matching address + body (default SMS app only). */
+    /** Permanently delete SMS matching address + body (provider + fallback store). */
     private fun deleteSms(address: String?, body: String?): Boolean {
-        if (address.isNullOrBlank() || body == null || !isDefaultSmsApp()) return false
+        if (address.isNullOrBlank() || body == null) return false
+        val hadPending = SmsStore.forAddress(this, address).any { it.body == body }
+        SmsStore.delete(this, address, body)
         return try {
             contentResolver.delete(
                 Telephony.Sms.CONTENT_URI,
                 "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.BODY} = ?",
                 arrayOf(address, body)
-            ) > 0
+            ) > 0 || hadPending
         } catch (e: Exception) {
-            false
+            android.util.Log.w(SmsStore.TAG, "deleteSms failed: ${e.javaClass.simpleName}")
+            hadPending
         }
     }
 
@@ -1132,41 +1260,9 @@ class MainActivity : FlutterActivity() {
                 )
             }
 
-            if (isDefaultSmsApp()) {
-                val values = ContentValues().apply {
-                    put(Telephony.Sms.Sent.ADDRESS, address)
-                    put(Telephony.Sms.Sent.BODY, text)
-                    put(Telephony.Sms.Sent.DATE, System.currentTimeMillis())
-                    put(Telephony.Sms.Sent.READ, 1)
-                    put(Telephony.Sms.Sent.SEEN, 1)
-                }
-                if (subscriptionId != -1) {
-                    try {
-                        values.put(
-                            Telephony.Sms.Sent.SUBSCRIPTION_ID,
-                            subscriptionId
-                        )
-                    } catch (e: Exception) {
-                        // Column unavailable on this build — insert without it.
-                    }
-                }
-                try {
-                    contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
-                } catch (e: Exception) {
-                    // Some providers reject the subscription column; retry
-                    // once without it. Still best effort — the SMS itself
-                    // already went out.
-                    try {
-                        values.remove(Telephony.Sms.Sent.SUBSCRIPTION_ID)
-                        contentResolver.insert(
-                            Telephony.Sms.Sent.CONTENT_URI,
-                            values
-                        )
-                    } catch (e2: Exception) {
-                        // Best effort only.
-                    }
-                }
-            }
+            // Always recorded in Sent; no default-app gate (unreliable on
+            // HyperOS). A failed write goes to the fallback store.
+            SmsStore.recordSent(applicationContext, address, text, subscriptionId)
             true
         } catch (e: Exception) {
             false
@@ -1350,6 +1446,10 @@ class MainActivity : FlutterActivity() {
                 )
             } catch (e: Exception) {}
         }
+        SmsStore.listener = {
+            try { smsChannelRef?.invokeMethod("smsChanged", null) } catch (e: Exception) {}
+        }
+        syncPendingAsync()
         MmsSender.listener = { token, ok ->
             try {
                 smsChannelRef?.invokeMethod("mmsResult", mapOf("token" to token, "ok" to ok))
@@ -1360,6 +1460,10 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "pickAttachment" -> pickAttachment(call.argument<String>("kind"), result)
                     "takePhoto" -> takePhoto(result)
+                    "takeOpenThread" -> {
+                        result.success(pendingOpen)
+                        pendingOpen = null
+                    }
                     "takeCompose" -> {
                         result.success(pendingCompose)
                         pendingCompose = null
@@ -1432,7 +1536,8 @@ class MainActivity : FlutterActivity() {
                         deleteSms(call.argument<String>("address"), call.argument<String>("body"))
                     }
                     "markRead" -> runAsync(result) {
-                        markRead((call.argument<Number>("threadId") ?: -1).toLong())
+                        markRead((call.argument<Number>("threadId") ?: -1).toLong(),
+                            call.argument<String>("address"))
                     }
                     "getSims" -> result.success(getSims())
                     "getDefaultSim" -> result.success(getDefaultSim())

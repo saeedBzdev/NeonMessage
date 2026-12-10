@@ -2,13 +2,11 @@ package com.saeedbz.neonmessage
 
 import android.Manifest
 import android.app.Service
-import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
-import android.provider.Telephony
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
 
@@ -77,20 +75,8 @@ class HeadlessSmsSendService : Service() {
             smsManager.sendMultipartTextMessage(address, null, parts, null, null)
         }
 
-        // Only the default SMS app may write to the provider; best effort.
-        if (SmsRole.isDefault(this)) {
-            try {
-                val values = ContentValues().apply {
-                    put(Telephony.Sms.Sent.ADDRESS, address)
-                    put(Telephony.Sms.Sent.BODY, text)
-                    put(Telephony.Sms.Sent.DATE, System.currentTimeMillis())
-                    put(Telephony.Sms.Sent.READ, 1)
-                    put(Telephony.Sms.Sent.SEEN, 1)
-                }
-                contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
-            } catch (e: Exception) {
-                // The SMS itself already went out.
-            }
-        }
+        // Always recorded in Sent; no default-app gate (unreliable on
+        // HyperOS). A failed write goes to the fallback store.
+        SmsStore.recordSent(applicationContext, address, text, -1)
     }
 }

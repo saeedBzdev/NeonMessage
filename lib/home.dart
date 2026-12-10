@@ -24,6 +24,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   List<SmsContact> get contacts => deviceContacts;
   StreamSubscription<void>? _changesSub;
   StreamSubscription<void>? _composeSub;
+  StreamSubscription<void>? _openSub;
+
+  /// Notification tap waiting for the app lock / first load.
+  Map<String, Object?>? _pendingOpen;
   Timer? _debounce;
   /// Search keystrokes are debounced (150 ms) so typing does not rebuild
   /// and re-filter the whole thread list on every character.
@@ -66,8 +70,74 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
     _composeSub =
         SmsBridge.composeIntents.stream.listen((_) => _handleCompose());
+    _openSub =
+        SmsBridge.openThreadIntents.stream.listen((_) => _handleOpenThread());
     _checkAppLock();
     _bootstrap();
+  }
+
+  /// Message notification tapped (cold start: from _bootstrap; warm
+  /// start: "openThread" from MainActivity.onNewIntent). Opens that chat,
+  /// after the app lock when one is set.
+  Future<void> _handleOpenThread() async {
+    final o = await SmsBridge.takeOpenThread();
+    if (o == null || !mounted) return;
+    _pendingOpen = o;
+    await _flushPendingOpen();
+  }
+
+  Future<void> _flushPendingOpen() async {
+    final o = _pendingOpen;
+    if (o == null || !mounted || !_lockChecked || !_appUnlocked) return;
+    _pendingOpen = null;
+    final address = '${o['address'] ?? ''}'.trim();
+    final threadId = (o['threadId'] as num?)?.toInt() ?? -1;
+    if (address.isEmpty && threadId <= 0) return;
+    await _loadRealThreads();
+    if (!mounted) return;
+    String key(String a) {
+      final d = a.split(',').first.replaceAll(RegExp(r'[^0-9]'), '');
+      return d.length > 9 ? d.substring(d.length - 9) : (d.isEmpty ? a : d);
+    }
+
+    SmsThread? thread;
+    if (threadId > 0) {
+      for (final th in threads) {
+        if (th.threadId == threadId) {
+          thread = th;
+          break;
+        }
+      }
+    }
+    if (thread == null && address.isNotEmpty) {
+      final k = key(address);
+      for (final th in threads) {
+        if (th.address == address || key(th.address) == k) {
+          thread = th;
+          break;
+        }
+      }
+    }
+    if (thread == null) {
+      if (address.isEmpty) return;
+      var name = '';
+      final k = key(address);
+      for (final ct in contacts) {
+        if (k.isNotEmpty && key(ct.number) == k) {
+          name = ct.name;
+          break;
+        }
+      }
+      thread = threadFor(threads,
+          name: name,
+          address: address,
+          initials: (name.isNotEmpty ? name : address).characters.first,
+          colors: [s.accent, const Color(0xFFBF5AF2)]);
+      s.applyFlags(thread);
+    }
+    // Whatever was open (another chat, settings) gives way to this chat.
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    await _open(thread);
   }
 
   /// sms:/smsto: links and text shares (ComposeSmsActivity -> Kotlin).
@@ -112,6 +182,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _changesSub?.cancel();
     _composeSub?.cancel();
+    _openSub?.cancel();
     _debounce?.cancel();
     _searchTimer?.cancel();
     _search.dispose();
@@ -131,6 +202,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// SMS permissions), then contacts and notifications, then load data.
   Future<void> _bootstrap() async {
     await Future.wait([_loadRealThreads(), _maybeReloadContacts(force: true)]);
+    // Cold start from a notification tap: open that chat first.
+    unawaited(_handleOpenThread());
     if (!await SmsBridge.isDefaultSmsApp()) {
       final ok = await SmsBridge.requestDefaultSmsApp();
       if (ok && mounted) _toast(context, s.t.defaultSmsNowSet);
@@ -175,6 +248,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _lockChecked = true;
       _appUnlocked = !has;
     });
+    unawaited(_flushPendingOpen());
   }
 
   /// Reads real SMS threads from the provider. The current list stays on
@@ -438,7 +512,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           icon: Icons.mark_chat_read_outlined,
           label: t.markRead,
           onTap: () {
-            if (thread.threadId > 0) SmsBridge.markRead(thread.threadId);
+            SmsBridge.markRead(thread.threadId, address: thread.address);
             _locallyRead[thread.address] =
                 DateTime.now().millisecondsSinceEpoch;
             setState(() => thread.unread = 0);
@@ -546,7 +620,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           settings: s,
           scope: 'app',
           title: t.appName,
-          onUnlocked: () => setState(() => _appUnlocked = true));
+          onUnlocked: () {
+            setState(() => _appUnlocked = true);
+            WidgetsBinding.instance
+                .addPostFrameCallback((_) => _flushPendingOpen());
+          });
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     final visible = _visible();

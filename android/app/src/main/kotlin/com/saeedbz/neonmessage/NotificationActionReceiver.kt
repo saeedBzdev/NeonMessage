@@ -177,24 +177,30 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 }
                 when (action) {
                     ACTION_READ -> {
-                        markRead(app, msgId, threadId)
+                        markRead(app, address, msgId, threadId)
                         cancel(app, notifId)
                     }
                     ACTION_DELETE -> {
-                        if (SmsRole.isDefault(app) && msgId > 0) {
+                        // No default-app gate (unreliable on HyperOS); the
+                        // provider rejects the write itself if we are not.
+                        var deleted = false
+                        if (msgId > 0) {
                             try {
-                                app.contentResolver.delete(
+                                deleted = app.contentResolver.delete(
                                     Uri.parse("content://sms/$msgId"), null, null
-                                )
-                            } catch (e: Exception) {}
+                                ) > 0
+                            } catch (e: Exception) {
+                                android.util.Log.w(SmsStore.TAG, "notif delete failed: ${e.javaClass.simpleName}")
+                            }
                         }
+                        if (!deleted) SmsStore.delete(app, address, null, newestInboxOnly = true)
                         cancel(app, notifId)
                     }
                     ACTION_REPLY -> {
                         if (replyText.isNullOrEmpty()) return@Thread
                         val ok = sendReply(app, address, replyText, subId)
-                        if (ok) markRead(app, msgId, threadId)
-                        showReplied(app, notifId, address, replyText, ok)
+                        if (ok) markRead(app, address, msgId, threadId)
+                        showReplied(app, notifId, address, threadId, replyText, ok)
                     }
                 }
             } finally {
@@ -243,8 +249,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
 
     /** read=1/seen=1 for the whole thread (or just the message if no thread). */
-    private fun markRead(context: Context, msgId: Long, threadId: Long) {
-        if (!SmsRole.isDefault(context)) return
+    private fun markRead(context: Context, address: String, msgId: Long, threadId: Long) {
+        SmsStore.markRead(context, address)
         val v = ContentValues().apply {
             put(Telephony.Sms.READ, 1)
             put(Telephony.Sms.SEEN, 1)
@@ -259,7 +265,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
             } else if (msgId > 0) {
                 context.contentResolver.update(Uri.parse("content://sms/$msgId"), v, null, null)
             }
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.w(SmsStore.TAG, "notif markRead failed: ${e.javaClass.simpleName}")
+        }
     }
 
     /** Sends via SmsManager on [subId] and records it in Sent (default app). */
@@ -272,27 +280,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
             val parts = sm.divideMessage(text)
             if (parts.size <= 1) sm.sendTextMessage(address, null, text, null, null)
             else sm.sendMultipartTextMessage(address, null, parts, null, null)
-            if (SmsRole.isDefault(context)) {
-                val values = ContentValues().apply {
-                    put(Telephony.Sms.Sent.ADDRESS, address)
-                    put(Telephony.Sms.Sent.BODY, text)
-                    put(Telephony.Sms.Sent.DATE, System.currentTimeMillis())
-                    put(Telephony.Sms.Sent.READ, 1)
-                    put(Telephony.Sms.Sent.SEEN, 1)
-                    if (subId >= 0) put(Telephony.Sms.Sent.SUBSCRIPTION_ID, subId)
-                }
-                val uri = try {
-                    context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
-                } catch (e: Exception) {
-                    null
-                }
-                if (uri == null && values.containsKey(Telephony.Sms.Sent.SUBSCRIPTION_ID)) {
-                    values.remove(Telephony.Sms.Sent.SUBSCRIPTION_ID)
-                    try {
-                        context.contentResolver.insert(Telephony.Sms.Sent.CONTENT_URI, values)
-                    } catch (e: Exception) {}
-                }
-            }
+            // Always recorded in Sent (fallback store if the write fails).
+            SmsStore.recordSent(context, address, text, subId)
             true
         } catch (e: Exception) {
             false
@@ -305,18 +294,12 @@ class NotificationActionReceiver : BroadcastReceiver() {
      * seconds. On failure it stays, showing "Not sent".
      */
     private fun showReplied(
-        context: Context, notifId: Int, address: String, text: String, ok: Boolean
+        context: Context, notifId: Int, address: String, threadId: Long, text: String, ok: Boolean
     ) {
         val s = NotifStrings.forContext(context)
         try {
             SmsNotifier.ensureChannel(context)
-            val open = PendingIntent.getActivity(
-                context, notifId,
-                Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val open = SmsNotifier.openThreadIntent(context, address, threadId)
             val line = if (ok) "${s.you}: $text" else "${s.notSent}: $text"
             val b = NotificationCompat.Builder(context, SmsNotifier.CHANNEL)
                 .setSmallIcon(SmsNotifier.SMALL_ICON)
