@@ -56,7 +56,8 @@ class _PinGatePageState extends State<PinGatePage> {
     final t = s.t;
     final fg = dark ? Colors.white : const Color(0xFF1C1C1E);
     return Scaffold(
-      body: Stack(
+      body: GlassScope(
+          child: Stack(
         children: [
           Positioned.fill(child: Wallpaper(s: s)),
           SafeArea(
@@ -71,9 +72,7 @@ class _PinGatePageState extends State<PinGatePage> {
                 const SizedBox(height: 18),
                 Text(widget.title,
                     style: TextStyle(
-                        color: fg,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800)),
+                        color: fg, fontSize: 20, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 6),
                 Text(wrong ? t.wrongPin : t.enterPin,
                     style: TextStyle(
@@ -96,8 +95,7 @@ class _PinGatePageState extends State<PinGatePage> {
                           color: i < pin.length
                               ? s.accent
                               : fg.withValues(alpha: 0.12),
-                          border: Border.all(
-                              color: fg.withValues(alpha: 0.25)),
+                          border: Border.all(color: fg.withValues(alpha: 0.25)),
                         ),
                       ),
                   ],
@@ -108,54 +106,64 @@ class _PinGatePageState extends State<PinGatePage> {
                   child: Directionality(
                     textDirection: TextDirection.ltr,
                     child: GridView.count(
-                    crossAxisCount: 3,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 14,
-                    crossAxisSpacing: 14,
-                    childAspectRatio: 1.25,
-                    children: [
-                      for (final d in [
-                        '1', '2', '3', '4', '5', '6', '7', '8', '9',
-                        '', '0', '⌫'
-                      ])
-                        d.isEmpty
-                            ? const SizedBox.shrink()
-                            : GestureDetector(
-                                onTap: () {
-                                  if (d == '⌫') {
-                                    setState(() {
-                                      if (pin.isNotEmpty) {
-                                        pin = pin.substring(
-                                            0, pin.length - 1);
-                                      }
-                                    });
-                                  } else {
-                                    _press(d);
-                                  }
-                                },
-                                child: Glass(
-                                  dark: dark,
-                                  intensity: s.glass,
-                                  radius: 999,
-                                  child: Center(
-                                    child: Text(d,
-                                        style: TextStyle(
-                                            color: fg,
-                                            fontSize: 24,
-                                            fontWeight: FontWeight.w800)),
+                      crossAxisCount: 3,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 14,
+                      crossAxisSpacing: 14,
+                      childAspectRatio: 1.25,
+                      children: [
+                        for (final d in [
+                          '1',
+                          '2',
+                          '3',
+                          '4',
+                          '5',
+                          '6',
+                          '7',
+                          '8',
+                          '9',
+                          '',
+                          '0',
+                          '⌫'
+                        ])
+                          d.isEmpty
+                              ? const SizedBox.shrink()
+                              : GestureDetector(
+                                  onTap: () {
+                                    if (d == '⌫') {
+                                      setState(() {
+                                        if (pin.isNotEmpty) {
+                                          pin =
+                                              pin.substring(0, pin.length - 1);
+                                        }
+                                      });
+                                    } else {
+                                      _press(d);
+                                    }
+                                  },
+                                  child: Glass(
+                                    dark: dark,
+                                    intensity: s.glass,
+                                    radius: 999,
+                                    child: Center(
+                                      child: Text(d,
+                                          style: TextStyle(
+                                              color: fg,
+                                              fontSize: 24,
+                                              fontWeight: FontWeight.w800)),
+                                    ),
                                   ),
                                 ),
-                              ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-                  ),
               ],
             ),
           ),
         ],
-      ),
+      )),
     );
   }
 }
@@ -182,8 +190,7 @@ Future<String?> showSetPinDialog(BuildContext context, AppSettings s) async {
           );
       return AlertDialog(
         backgroundColor: dark ? const Color(0xFF1C1C1E) : Colors.white,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
         title: Text(t.setPin,
             style: TextStyle(color: fg, fontWeight: FontWeight.w800)),
         content: Column(
@@ -254,64 +261,66 @@ Widget contactCard({
   return Builder(
     key: key,
     builder: (context) => RepaintBoundary(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Skin.cardFill(dark),
-          borderRadius: radius,
-          border: Skin.cardBorder(dark),
-          boxShadow: Skin.cardShadow(dark),
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Skin.cardFill(dark),
             borderRadius: radius,
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  leading,
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(title,
-                            textDirection: nameDirOf(title),
-                            textAlign: layoutStart(context),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color: Skin.fg(dark),
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700)),
-                        if (subtitle != null && subtitle.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(subtitle,
-                              textDirection: nameDirOf(subtitle),
+            border: Skin.cardBorder(dark),
+            boxShadow: Skin.cardShadow(dark),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                child: Row(
+                  children: [
+                    leading,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(title,
+                              textDirection: nameDirOf(title),
                               textAlign: layoutStart(context),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  color: subtitleColor ?? Skin.secondary(dark),
-                                  fontSize: 13.5)),
+                                  color: Skin.fg(dark),
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700)),
+                          if (subtitle != null && subtitle.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(subtitle,
+                                textDirection: nameDirOf(subtitle),
+                                textAlign: layoutStart(context),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color:
+                                        subtitleColor ?? Skin.secondary(dark),
+                                    fontSize: 13.5)),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  if (trailing != null) trailing,
-                ],
+                    if (trailing != null) trailing,
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
     ),
-  ),
   );
 }
 
@@ -558,8 +567,8 @@ class _NewMessagePageState extends State<NewMessagePage> {
     return v.length >= 3 && RegExp(r'^[+0-9][0-9\s-]*$').hasMatch(v);
   }
 
-  Future<void> _open(String name, String address, String initials,
-      List<Color> colors) async {
+  Future<void> _open(
+      String name, String address, String initials, List<Color> colors) async {
     final thread = threadFor(widget.threads,
         name: name, address: address, initials: initials, colors: colors);
     s.applyFlags(thread);
@@ -607,8 +616,7 @@ class _NewMessagePageState extends State<NewMessagePage> {
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.only(
-                    top: 2,
-                    bottom: 24 + MediaQuery.paddingOf(context).bottom),
+                    top: 2, bottom: 24 + MediaQuery.paddingOf(context).bottom),
                 children: [
                   if (_looksLikeNumber)
                     contactCard(
@@ -686,8 +694,8 @@ Future<void> showPermissionSheet(
     'contacts' => (Icons.contacts_rounded, t.permContacts, GlassPalette.orange),
     _ => (Icons.notifications_rounded, t.permNotifications, GlassPalette.red),
   };
-  final granted = await showGlassSheet<bool>(context,
-      builder: (sheetContext, dark) {
+  final granted =
+      await showGlassSheet<bool>(context, builder: (sheetContext, dark) {
     final fg = Skin.fg(dark);
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 22, 24, 18),

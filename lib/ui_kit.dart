@@ -3,10 +3,16 @@ part of 'main.dart';
 // ---------------------------------------------------------------------------
 // UI kit: skins, wallpapers, glass chrome, cards, compact glass popups.
 //
-// Performance rule (fixes the pull-down flicker): BackdropFilter is only
-// used by fixed chrome (header buttons, bottom dock, popups, send bar),
-// always inside ClipRRect + RepaintBoundary. Anything that scrolls uses
-// [Glass], which is a solid semi-opaque card with a soft shadow.
+// Performance rules (1.3.0):
+//  - BackdropFilter is only used by fixed chrome (header buttons, bottom
+//    dock, popups, send bar), always inside ClipRRect + RepaintBoundary.
+//    Anything that scrolls uses [Glass]: a solid semi-opaque card, no blur.
+//  - Every screen wraps its body in [GlassScope] (a BackdropGroup) and the
+//    chrome uses BackdropFilter.grouped with one identical filter, so the
+//    engine captures the backdrop once and blurs once per screen instead
+//    of once per pill/circle (5 on Home, 4-6 in a chat).
+//  - Blur sigma is capped at [GlassChrome.maxSigma].
+//  - List cards and icon tiles only use small-blur shadows.
 // ---------------------------------------------------------------------------
 
 /// Visual skin ("پوسته"): 0 Liquid Glass, 1 Minimal, 2 Neon.
@@ -56,19 +62,23 @@ class Skin {
                     blurRadius: 6,
                     offset: Offset(0, 1))
               ],
+        // Cheap shadows: cards are list items, many on screen at once.
         2 => [
             BoxShadow(
                 color: neonMagenta.withValues(alpha: 0.10),
-                blurRadius: 14,
-                offset: const Offset(0, 4))
-          ],
-        _ => [
-            BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.18 : 0.035),
-                blurRadius: 14,
+                blurRadius: 5,
                 offset: const Offset(0, 2))
           ],
+        _ => dark
+            ? const []
+            : const [
+                BoxShadow(
+                    color: Color(0x0D000000),
+                    blurRadius: 4,
+                    offset: Offset(0, 1))
+              ],
       };
+
 
   // ---- Chrome (fixed: header buttons, dock, popups, send bar) ----
   static Color chromeFill(bool dark) => switch (id) {
@@ -103,8 +113,8 @@ class Skin {
           ],
         _ => [
             BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.28 : 0.05),
-                blurRadius: 18,
+                color: Colors.black.withValues(alpha: dark ? 0.26 : 0.06),
+                blurRadius: 12,
                 offset: const Offset(0, 3))
           ],
       };
@@ -223,50 +233,84 @@ class Wallpaper extends StatelessWidget {
         ),
       );
 
+  /// Static aurora: base gradient + 4 soft colour blobs painted in ONE
+  /// CustomPaint (no animation, repaints only when the colours change; the
+  /// enclosing RepaintBoundary lets the engine cache it).
   static Widget _aurora(bool dark, Color accent) {
+    return CustomPaint(
+      painter: _AuroraPainter(
+        dark: dark,
+        c1: (Skin.neon ? Skin.neonCyan : accent).withValues(alpha: 0.40),
+        c2: (Skin.neon ? Skin.neonMagenta : const Color(0xFFBF5AF2))
+            .withValues(alpha: dark ? 0.38 : 0.35),
+        c3: const Color(0xFFFF375F).withValues(alpha: dark ? 0.28 : 0.30),
+        c4: const Color(0xFF30D158).withValues(alpha: dark ? 0.24 : 0.26),
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+class _AuroraPainter extends CustomPainter {
+  final bool dark;
+  final Color c1, c2, c3, c4;
+  const _AuroraPainter(
+      {required this.dark,
+      required this.c1,
+      required this.c2,
+      required this.c3,
+      required this.c4});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
     final colors = dark
         ? const [Color(0xFF070A1F), Color(0xFF160B33), Color(0xFF04202C)]
         : const [Color(0xFFDCEBFF), Color(0xFFF3E8FF), Color(0xFFFFE9F2)];
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: colors,
-            ),
-          ),
-        ),
-        _blob(const Alignment(-1.1, -0.85), 340,
-            (Skin.neon ? Skin.neonCyan : accent)
-                .withValues(alpha: dark ? 0.40 : 0.40)),
-        _blob(const Alignment(1.15, -0.35), 300,
-            (Skin.neon ? Skin.neonMagenta : const Color(0xFFBF5AF2))
-                .withValues(alpha: dark ? 0.38 : 0.35)),
-        _blob(const Alignment(0.9, 0.95), 360,
-            const Color(0xFFFF375F).withValues(alpha: dark ? 0.28 : 0.30)),
-        _blob(const Alignment(-1.0, 0.75), 280,
-            const Color(0xFF30D158).withValues(alpha: dark ? 0.24 : 0.26)),
-      ],
-    );
+    canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: colors,
+          ).createShader(rect));
+    void blob(Alignment a, double d, Color c) {
+      // Same placement as the old Align(alignment) + d x d circle.
+      final cx = (size.width - d) / 2 * (1 + a.x) + d / 2;
+      final cy = (size.height - d) / 2 * (1 + a.y) + d / 2;
+      final r = Rect.fromCircle(center: Offset(cx, cy), radius: d / 2);
+      canvas.drawOval(
+          r,
+          Paint()
+            ..shader = RadialGradient(colors: [c, c.withValues(alpha: 0)])
+                .createShader(r));
+    }
+
+    blob(const Alignment(-1.1, -0.85), 340, c1);
+    blob(const Alignment(1.15, -0.35), 300, c2);
+    blob(const Alignment(0.9, 0.95), 360, c3);
+    blob(const Alignment(-1.0, 0.75), 280, c4);
   }
 
-  static Widget _blob(Alignment align, double size, Color color) {
-    return Align(
-      alignment: align,
-      child: Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient:
-              RadialGradient(colors: [color, color.withValues(alpha: 0)]),
-        ),
-      ),
-    );
-  }
+  @override
+  bool shouldRepaint(_AuroraPainter old) =>
+      old.dark != dark ||
+      old.c1 != c1 ||
+      old.c2 != c2 ||
+      old.c3 != c3 ||
+      old.c4 != c4;
+}
+
+/// Wrap a screen body in this so every [GlassChrome] on it shares one
+/// backdrop capture + blur pass (BackdropGroup / BackdropFilter.grouped).
+/// Use one per route: chrome of different routes must not share a group
+/// (during a push transition the lower route's capture would be reused).
+class GlassScope extends StatelessWidget {
+  final Widget child;
+  const GlassScope({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => BackdropGroup(child: child);
 }
 
 // ---------------------------------------------------------------------------
@@ -343,6 +387,28 @@ class GlassChrome extends StatelessWidget {
     this.backdrop = true,
   });
 
+  /// Blur cap: beyond ~24 the extra blur is barely visible but the cost
+  /// (kernel size) keeps growing.
+  static const double maxSigma = 24;
+
+  static ui.ImageFilter? _cachedFilter;
+  static double _cachedSigma = -1, _cachedSat = -1;
+
+  /// One filter object per (sigma, saturation): identical filters are what
+  /// lets the BackdropGroup collapse all chrome into one blur pass.
+  static ui.ImageFilter filterFor(double sigma, double sat) {
+    if (_cachedFilter != null && sigma == _cachedSigma && sat == _cachedSat) {
+      return _cachedFilter!;
+    }
+    _cachedSigma = sigma;
+    _cachedSat = sat;
+    return _cachedFilter = ui.ImageFilter.compose(
+      outer: _saturate(sat),
+      inner: ui.ImageFilter.blur(
+          sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.mirror),
+    );
+  }
+
   static ui.ColorFilter _saturate(double v) {
     const lr = 0.2126, lg = 0.7152, lb = 0.0722;
     final sr = (1 - v) * lr, sg = (1 - v) * lg, sb = (1 - v) * lb;
@@ -372,7 +438,9 @@ class GlassChrome extends StatelessWidget {
         ),
       );
     }
-    final sg = sigma ?? (12 + intensity * 22); // ~28 at the default 0.75
+    // ~22 at the default 0.75, never above maxSigma.
+    final sg = (sigma ?? (10 + intensity * 16)).clamp(0.0, maxSigma);
+    final sat = 1.0 + 0.5 * intensity;
     final painted = CustomPaint(
           painter: _LiquidGlassPainter(
               radius: radius,
@@ -381,19 +449,20 @@ class GlassChrome extends StatelessWidget {
               tint: fill,
               intensity: intensity),
           foregroundPainter: _LiquidRimPainter(
-              radius: radius, dark: dark, neon: Skin.neon),
+              radius: radius,
+              dark: dark,
+              neon: Skin.neon,
+              tinted: fill != null),
           child: Padding(padding: padding, child: child),
         );
     final body = !backdrop
         ? ClipRRect(borderRadius: border, child: painted)
         : ClipRRect(
       borderRadius: border,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.compose(
-          outer: _saturate(1.0 + 0.35 * intensity),
-          inner: ui.ImageFilter.blur(
-              sigmaX: sg, sigmaY: sg, tileMode: TileMode.mirror),
-        ),
+      // .grouped: shares the backdrop of the nearest GlassScope; outside
+      // one (popups, sheets) it behaves like a plain BackdropFilter.
+      child: BackdropFilter.grouped(
+        filter: filterFor(sg, sat),
         child: painted,
       ),
     );
@@ -451,19 +520,21 @@ class _LiquidGlassPainter extends CustomPainter {
       ];
     } else if (neon) {
       fillColors = [
-        const Color(0xFF1A1F48).withValues(alpha: 0.55),
-        const Color(0xFF0B0E24).withValues(alpha: 0.62),
+        const Color(0xFF1A1F48).withValues(alpha: 0.44),
+        const Color(0xFF0B0E24).withValues(alpha: 0.52),
       ];
     } else if (dark) {
       fillColors = [
-        const Color(0xFF3A3A3E).withValues(alpha: 0.50),
-        const Color(0xFF1C1C1E).withValues(alpha: 0.56),
+        const Color(0xFF3A3A3E).withValues(alpha: 0.34),
+        const Color(0xFF1C1C1E).withValues(alpha: 0.42),
       ];
     } else {
-      final k = 0.75 + 0.25 * (1 - intensity);
+      // ~35% at the top, ~25% at the bottom (default intensity); the
+      // stronger blur + saturation behind keeps text readable.
+      final k = 0.85 + 0.15 * (1 - intensity);
       fillColors = [
-        Colors.white.withValues(alpha: 0.62 * k),
-        Colors.white.withValues(alpha: 0.36 * k),
+        Colors.white.withValues(alpha: 0.38 * k),
+        Colors.white.withValues(alpha: 0.27 * k),
       ];
     }
     canvas.drawRect(
@@ -492,8 +563,35 @@ class _LiquidGlassPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3
           ..color = (neon ? Skin.neonCyan : Colors.white)
-              .withValues(alpha: neon ? 0.10 : (dark ? 0.08 : 0.45))
+              .withValues(alpha: neon ? 0.12 : (dark ? 0.12 : 0.55))
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+
+    // 3b. Refraction-ish edge: a thin band inside the rim where the
+    // backdrop looks bent — bright on the lit top-left, a faint cyan /
+    // pink dispersion towards the bottom-right, clear in the middle.
+    canvas.drawRRect(
+        rr.deflate(3),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: neon
+                ? [
+                    Skin.neonCyan.withValues(alpha: 0.16),
+                    Colors.transparent,
+                    Colors.transparent,
+                    Skin.neonMagenta.withValues(alpha: 0.14),
+                  ]
+                : [
+                    Colors.white.withValues(alpha: dark ? 0.14 : 0.40),
+                    Colors.white.withValues(alpha: 0),
+                    const Color(0xFF7FE7FF).withValues(alpha: dark ? 0.05 : 0.10),
+                    const Color(0xFFFFB3E6).withValues(alpha: dark ? 0.08 : 0.16),
+                  ],
+            stops: const [0.0, 0.35, 0.75, 1.0],
+          ).createShader(rect));
 
     // 4. Gloss sheen over the top half.
     final sheenRect = Rect.fromLTWH(
@@ -512,7 +610,7 @@ class _LiquidGlassPainter extends CustomPainter {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              Colors.white.withValues(alpha: neon ? 0.10 : (dark ? 0.12 : 0.42)),
+              Colors.white.withValues(alpha: neon ? 0.12 : (dark ? 0.16 : 0.55)),
               Colors.white.withValues(alpha: 0),
             ],
           ).createShader(sheenRect));
@@ -532,8 +630,12 @@ class _LiquidRimPainter extends CustomPainter {
   final double radius;
   final bool dark;
   final bool neon;
+  final bool tinted;
   _LiquidRimPainter(
-      {required this.radius, required this.dark, required this.neon});
+      {required this.radius,
+      required this.dark,
+      required this.neon,
+      this.tinted = false});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -549,10 +651,10 @@ class _LiquidRimPainter extends CustomPainter {
           ]
         : dark
             ? [
-                Colors.white.withValues(alpha: 0.55),
-                Colors.white.withValues(alpha: 0.12),
-                Colors.white.withValues(alpha: 0.04),
-                Colors.white.withValues(alpha: 0.22),
+                Colors.white.withValues(alpha: 0.70),
+                Colors.white.withValues(alpha: 0.16),
+                Colors.white.withValues(alpha: 0.05),
+                Colors.white.withValues(alpha: 0.30),
               ]
             : [
                 Colors.white.withValues(alpha: 1.0),
@@ -564,13 +666,33 @@ class _LiquidRimPainter extends CustomPainter {
         rr,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.2
+          ..strokeWidth = 1.3
           ..shader = LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: colors,
             stops: const [0.0, 0.38, 0.72, 1.0],
           ).createShader(rect));
+    // Specular highlight: a short bright streak along the top edge.
+    if (!tinted && size.width > 24) {
+      final w = size.width;
+      final hl = Rect.fromLTWH(w * 0.12, 0, w * 0.76, 2.4);
+      canvas.save();
+      canvas.clipRRect(_rrectOf(size, radius));
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(hl.shift(const Offset(0, 0.9)),
+              const Radius.circular(2)),
+          Paint()
+            ..shader = LinearGradient(
+              colors: [
+                Colors.white.withValues(alpha: 0),
+                Colors.white.withValues(alpha: neon ? 0.35 : (dark ? 0.45 : 0.95)),
+                Colors.white.withValues(alpha: 0),
+              ],
+              stops: const [0.0, 0.35, 1.0],
+            ).createShader(hl));
+      canvas.restore();
+    }
     if (!dark && !neon) {
       // Faint dark hairline outside the bright rim so the pill reads on
       // white wallpapers too.
@@ -585,7 +707,10 @@ class _LiquidRimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LiquidRimPainter old) =>
-      old.radius != radius || old.dark != dark || old.neon != neon;
+      old.radius != radius ||
+      old.dark != dark ||
+      old.neon != neon ||
+      old.tinted != tinted;
 }
 
 /// Fades the edges of a scrolling list that runs edge-to-edge behind the
@@ -888,7 +1013,7 @@ class NeonPage extends StatelessWidget {
       builder: (context, _) {
         final dark = Theme.of(context).brightness == Brightness.dark;
         return Scaffold(
-          body: Stack(
+          body: GlassScope(child: Stack(
             children: [
               Positioned.fill(child: Wallpaper(s: s)),
               SafeArea(
@@ -906,7 +1031,7 @@ class NeonPage extends StatelessWidget {
                 ),
               ),
             ],
-          ),
+          )),
         );
       },
     );
@@ -1274,7 +1399,7 @@ class _GlassPopupBody extends StatelessWidget {
     return GlassChrome(
       dark: dark,
       intensity: 0.75,
-      sigma: 30,
+      sigma: GlassChrome.maxSigma,
       radius: 22,
       fill: Skin.popupFill(dark),
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1329,7 +1454,7 @@ Future<bool> showGlassConfirm(BuildContext context, AppSettings s,
           child: GlassChrome(
             dark: dark,
             radius: 22,
-            sigma: 30,
+            sigma: GlassChrome.maxSigma,
             fill: Skin.popupFill(dark),
             child: Material(
               type: MaterialType.transparency,
@@ -1400,7 +1525,7 @@ Future<T?> showGlassSheet<T>(BuildContext context,
           child: GlassChrome(
             dark: dark,
             radius: 28,
-            sigma: 30,
+            sigma: GlassChrome.maxSigma,
             fill: Skin.popupFill(dark),
             child: Material(
               type: MaterialType.transparency,
@@ -1619,10 +1744,20 @@ class GlassIcon extends StatelessWidget {
         glyphColor = Colors.white.withValues(alpha: muted ? 0.92 : 1);
     }
 
+    // Icon tiles sit in scrolling settings lists: keep their shadows
+    // small-blur (large blur radii are the expensive part of a shadow).
+    final cheap = decoration.copyWith(
+        boxShadow: decoration.boxShadow
+            ?.map((b) => BoxShadow(
+                color: b.color,
+                offset: b.offset * 0.6,
+                blurRadius: b.blurRadius.clamp(0.0, 6.0),
+                spreadRadius: b.spreadRadius))
+            .toList());
     final tile = Container(
       width: sz,
       height: sz,
-      decoration: decoration,
+      decoration: cheap,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: Stack(

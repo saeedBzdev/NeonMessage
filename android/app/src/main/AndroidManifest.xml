@@ -34,8 +34,8 @@
     <application
         android:label="Neon Message"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@mipmap/ic_launcher_blue"
+        android:roundIcon="@mipmap/ic_launcher_blue_round"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
@@ -50,11 +50,66 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- No LAUNCHER filter here: the home-screen entry is one of the
+                 icon activity-aliases below (Settings > Display > App icon). -->
+        </activity>
+
+        <!-- Selectable launcher icons. Exactly one alias is enabled at a
+             time; IconSwitcher.kt flips them with
+             PackageManager.setComponentEnabledSetting(DONT_KILL_APP).
+             Blue is the default (enabled in the manifest). -->
+        <activity-alias
+            android:name=".LauncherBlue"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Neon Message"
+            android:icon="@mipmap/ic_launcher_blue"
+            android:roundIcon="@mipmap/ic_launcher_blue_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherPurple"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="Neon Message"
+            android:icon="@mipmap/ic_launcher_purple"
+            android:roundIcon="@mipmap/ic_launcher_purple_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherDark"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="Neon Message"
+            android:icon="@mipmap/ic_launcher_dark"
+            android:roundIcon="@mipmap/ic_launcher_dark_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherGreen"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="Neon Message"
+            android:icon="@mipmap/ic_launcher_green"
+            android:roundIcon="@mipmap/ic_launcher_green_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
 
         <!-- ACTION_SENDTO sms:/smsto: (and mms:/mmsto:) links. Required for
              default-SMS eligibility; forwards to MainActivity. MainActivity
@@ -149,6 +204,12 @@
                 <action android:name="com.saeedbz.neonmessage.MMS_SENT" />
             </intent-filter>
         </receiver>
+
+        <!-- Incoming-SMS notification actions (Reply / Mark as read /
+             Delete). Only our own explicit PendingIntents reach it. -->
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
 
         <!-- Timed SMS alarm (own PendingIntent only). -->
         <receiver

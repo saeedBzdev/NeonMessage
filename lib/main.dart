@@ -429,6 +429,30 @@ class SettingsBridge {
 
   /// Native image picker for a custom wallpaper. Kotlin copies the picked
   /// image into app storage and returns {path}; null when cancelled.
+  /// Launcher icon variant (blue | purple | dark | green), read from the
+  /// enabled activity-alias.
+  static Future<String?> getAppIcon() async {
+    try {
+      return await _bridge.invokeMethod<String>('getAppIcon');
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Enables the chosen launcher alias and disables the others.
+  static Future<bool> setAppIcon(String icon) async {
+    try {
+      return await _bridge.invokeMethod<bool>('setAppIcon', {'icon': icon}) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   static Future<String?> pickWallpaper() async {
     try {
       final raw =
@@ -481,6 +505,9 @@ class AppSettings extends ChangeNotifier {
   /// Icon theme 0..4 = models 1..5; Saeed chose model 5 (pastel soft)
   /// as the default, all five stay selectable.
   int iconTheme = 4;
+  /// Launcher icon: blue (default) | purple | dark | green.
+  String appIcon = 'blue';
+  static const appIcons = ['blue', 'purple', 'dark', 'green'];
   double iconScale = 1.0;
   String fontFamily = 'Vazirmatn';
   String customFontName = '';
@@ -593,6 +620,14 @@ class AppSettings extends ChangeNotifier {
     mmsAutoDownload = (m['mmsAutoDownload'] as bool?) ?? mmsAutoDownload;
     blockSpam = (m['blockSpam'] as bool?) ?? blockSpam;
     iconTheme = (m['iconTheme'] as num?)?.toInt() ?? iconTheme;
+    appIcon = (m['appIcon'] as String?) ?? appIcon;
+    // The enabled alias is the truth (e.g. after a reinstall).
+    SettingsBridge.getAppIcon().then((v) {
+      if (v != null && v != appIcon && appIcons.contains(v)) {
+        appIcon = v;
+        notifyListeners();
+      }
+    });
     iconScale = (m['iconScale'] as num?)?.toDouble() ?? iconScale;
     fontFamily = (m['fontFamily'] as String?) ?? fontFamily;
     customFontName = (m['customFontName'] as String?) ?? customFontName;
@@ -695,6 +730,17 @@ class AppSettings extends ChangeNotifier {
   void setLanguage(String code) =>
       _set('language', code, () => language = code);
   void setAccent(int i) => _set('accentIndex', i, () => accentIndex = i);
+  /// Native side persists 'appIcon' itself once the alias switch worked.
+  Future<bool> setAppIcon(String v) async {
+    if (!appIcons.contains(v)) return false;
+    final ok = await SettingsBridge.setAppIcon(v);
+    if (ok) {
+      appIcon = v;
+      notifyListeners();
+    }
+    return ok;
+  }
+
   void setGlass(double v) => _set('glass', v, () => glass = v);
   void setNotifMessages(bool v) =>
       _set('notifMessages', v, () => notifMessages = v);

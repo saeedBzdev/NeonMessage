@@ -25,6 +25,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   StreamSubscription<void>? _changesSub;
   StreamSubscription<void>? _composeSub;
   Timer? _debounce;
+  /// Search keystrokes are debounced (150 ms) so typing does not rebuild
+  /// and re-filter the whole thread list on every character.
+  Timer? _searchTimer;
+
+  void _onSearchChanged(String v) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 150), () {
+      if (mounted && v != query) setState(() => query = v);
+    });
+  }
 
   HomeFilter filter = HomeFilter.all;
   String query = '';
@@ -77,7 +87,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       return;
     }
     final digits = address.replaceAll(RegExp(r'[^0-9]'), '');
-    final key = digits.length > 9 ? digits.substring(digits.length - 9) : digits;
+    final key =
+        digits.length > 9 ? digits.substring(digits.length - 9) : digits;
     var name = '';
     for (final ct in contacts) {
       final d = ct.number.replaceAll(RegExp(r'[^0-9]'), '');
@@ -102,6 +113,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     _changesSub?.cancel();
     _composeSub?.cancel();
     _debounce?.cancel();
+    _searchTimer?.cancel();
     _search.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -263,8 +275,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     FocusScope.of(context).unfocus();
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => NewMessagePage(
-            settings: s, threads: threads, contacts: contacts),
+        builder: (_) =>
+            NewMessagePage(settings: s, threads: threads, contacts: contacts),
       ),
     );
     if (!mounted) return;
@@ -346,8 +358,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void _openFilterMenu() {
     final t = s.t;
     void pick(HomeFilter f) => setState(() => filter = f);
-    final unreadCount =
-        _count((th) => th.unread > 0 && !s.isSpam(th));
+    final unreadCount = _count((th) => th.unread > 0 && !s.isSpam(th));
     final spamCount = _count(s.isSpam);
     showGlassMenu(context, s, anchor: rectOf(_filterKey), items: [
       GlassMenuItem(
@@ -452,9 +463,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         },
       ),
       GlassMenuItem(
-        icon: thread.archived
-            ? Icons.unarchive_outlined
-            : Icons.archive_outlined,
+        icon:
+            thread.archived ? Icons.unarchive_outlined : Icons.archive_outlined,
         label: thread.archived ? t.unarchive : t.archive,
         onTap: () {
           s.toggleArchived(thread.address);
@@ -540,8 +550,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     final visible = _visible();
-    final showPinnedRow =
-        filter == HomeFilter.all && query.trim().isEmpty;
+    final showPinnedRow = filter == HomeFilter.all && query.trim().isEmpty;
     final pinned = showPinnedRow
         ? visible.where((th) => th.pinned).toList()
         : const <SmsThread>[];
@@ -559,58 +568,55 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final bottomPad = 74 + MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
-      body: Stack(
+      body: GlassScope(
+          child: Stack(
         children: [
           Positioned.fill(child: Wallpaper(s: s)),
           Positioned.fill(
             child: EdgeFade(
-                top: topPad,
-                bottom: bottomPad,
-                child: CustomScrollView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    slivers: [
-                      SliverToBoxAdapter(child: SizedBox(height: topPad + 6)),
-                      if (pinned.isNotEmpty)
-                        SliverToBoxAdapter(
-                          child: RepaintBoundary(
-                              child: _pinnedRow(pinned, dark)),
-                        ),
-                      if (_loadedOnce && rows.isEmpty && pinned.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          child: Padding(
-                            padding: EdgeInsets.only(bottom: bottomPad),
-                            child: emptyState(
-                                Icons.chat_bubble_outline_rounded,
-                                query.trim().isEmpty
-                                    ? t.noMessages
-                                    : t.noResults,
-                                dark),
-                          ),
-                        ),
-                      SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, i) {
-                            final th = rows[i];
-                            return KeyedSubtree(
-                              key: ValueKey(th.id),
-                              child: _tile(th, dark,
-                                  showPin: pinned.isEmpty && th.pinned),
-                            );
-                          },
-                          childCount: rows.length,
-                          findChildIndexCallback: (key) {
-                            if (key is! ValueKey<String>) return null;
-                            final i = rows.indexWhere((th) => th.id == key.value);
-                            return i < 0 ? null : i;
-                          },
-                        ),
+              top: topPad,
+              bottom: bottomPad,
+              child: CustomScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  SliverToBoxAdapter(child: SizedBox(height: topPad + 6)),
+                  if (pinned.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: RepaintBoundary(child: _pinnedRow(pinned, dark)),
+                    ),
+                  if (_loadedOnce && rows.isEmpty && pinned.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Padding(
+                        padding: EdgeInsets.only(bottom: bottomPad),
+                        child: emptyState(
+                            Icons.chat_bubble_outline_rounded,
+                            query.trim().isEmpty ? t.noMessages : t.noResults,
+                            dark),
                       ),
-                      SliverToBoxAdapter(
-                          child: SizedBox(height: bottomPad + 18)),
-                    ],
+                    ),
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, i) {
+                        final th = rows[i];
+                        return KeyedSubtree(
+                          key: ValueKey(th.id),
+                          child: _tile(th, dark,
+                              showPin: pinned.isEmpty && th.pinned),
+                        );
+                      },
+                      childCount: rows.length,
+                      findChildIndexCallback: (key) {
+                        if (key is! ValueKey<String>) return null;
+                        final i = rows.indexWhere((th) => th.id == key.value);
+                        return i < 0 ? null : i;
+                      },
+                    ),
                   ),
+                  SliverToBoxAdapter(child: SizedBox(height: bottomPad + 18)),
+                ],
+              ),
             ),
           ),
           Positioned(
@@ -620,7 +626,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               child: SafeArea(bottom: false, child: _header(dark))),
           Positioned(left: 0, right: 0, bottom: 0, child: _dock(dark)),
         ],
-      ),
+      )),
     );
   }
 
@@ -648,40 +654,42 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             Expanded(
               child: Center(
                 child: Pressable(
-                onTap: active ? () => setState(() => filter = HomeFilter.all) : null,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 150),
-                  child: GlassChrome(
-                  dark: dark,
-                  intensity: s.glass,
-                  padding: const EdgeInsets.symmetric(horizontal: 26),
-                  child: SizedBox(
-                  height: 48,
-                  child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(t.messages,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            color: fg,
-                            fontSize: 17.5,
-                            fontWeight: FontWeight.w800)),
-                    if (active)
-                      Text(_filterLabel(filter),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              color: s.accent,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700)),
-                  ],
+                  onTap: active
+                      ? () => setState(() => filter = HomeFilter.all)
+                      : null,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 150),
+                    child: GlassChrome(
+                      dark: dark,
+                      intensity: s.glass,
+                      padding: const EdgeInsets.symmetric(horizontal: 26),
+                      child: SizedBox(
+                        height: 48,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(t.messages,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: fg,
+                                    fontSize: 17.5,
+                                    fontWeight: FontWeight.w800)),
+                            if (active)
+                              Text(_filterLabel(filter),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      color: s.accent,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-                ),
-                ),
-                ),
-              ),
               ),
             ),
             const SizedBox(width: 10),
@@ -735,21 +743,28 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             isDense: true,
                             contentPadding: EdgeInsets.zero,
                           ),
-                          onChanged: (v) => setState(() => query = v),
+                          onChanged: _onSearchChanged,
                         ),
                       ),
-                      if (query.isNotEmpty)
-                        GestureDetector(
-                          onTap: () {
-                            _search.clear();
-                            setState(() => query = '');
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(6),
-                            child: Icon(Icons.cancel_rounded,
-                                size: 18, color: grey),
-                          ),
-                        ),
+                      // Follows the field directly (not the debounced
+                      // query) so the clear button appears at once.
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _search,
+                        builder: (context, v, _) => v.text.isEmpty
+                            ? const SizedBox.shrink()
+                            : GestureDetector(
+                                onTap: () {
+                                  _searchTimer?.cancel();
+                                  _search.clear();
+                                  setState(() => query = '');
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(6),
+                                  child: Icon(Icons.cancel_rounded,
+                                      size: 18, color: grey),
+                                ),
+                              ),
+                      ),
                     ],
                   ),
                 ),
@@ -916,15 +931,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                               ),
                               if (showPin)
                                 Padding(
-                                  padding:
-                                      const EdgeInsetsDirectional.only(start: 4),
+                                  padding: const EdgeInsetsDirectional.only(
+                                      start: 4),
                                   child: Icon(Icons.push_pin_rounded,
                                       size: 14, color: grey),
                                 ),
                               if (th.muted)
                                 Padding(
-                                  padding:
-                                      const EdgeInsetsDirectional.only(start: 4),
+                                  padding: const EdgeInsetsDirectional.only(
+                                      start: 4),
                                   child: Icon(Icons.notifications_off_rounded,
                                       size: 14, color: grey),
                                 ),
@@ -935,8 +950,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w500)),
                               Icon(Icons.chevron_right_rounded,
-                                  size: 20,
-                                  color: grey.withValues(alpha: 0.7)),
+                                  size: 20, color: grey.withValues(alpha: 0.7)),
                             ],
                           ),
                           const SizedBox(height: 2),
@@ -947,9 +961,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                                color: unread
-                                    ? fg.withValues(alpha: 0.82)
-                                    : grey,
+                                color:
+                                    unread ? fg.withValues(alpha: 0.82) : grey,
                                 fontSize: 14.5,
                                 height: 1.35,
                                 fontWeight:

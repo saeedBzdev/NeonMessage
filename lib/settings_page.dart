@@ -286,6 +286,83 @@ class _SettingsPageState extends State<SettingsPage>
     s.setCustomWallpaper(path);
   }
 
+  Widget _appIconTile(String id, bool dark, Color fg) {
+    final t = s.t;
+    final selected = s.appIcon == id;
+    final name = switch (id) {
+      'purple' => t.appIconPurple,
+      'dark' => t.appIconDark,
+      'green' => t.appIconGreen,
+      _ => t.appIconBlue,
+    };
+    return GestureDetector(
+      onTap: () async {
+        if (selected) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final ok = await s.setAppIcon(id);
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(
+            content: Text(ok ? t.appIconHint : t.appIconFailed),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(milliseconds: 2600),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18)),
+            margin: const EdgeInsets.fromLTRB(24, 0, 24, 96),
+          ));
+      },
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(19),
+                  border: Border.all(
+                      color: selected ? s.accent : Colors.transparent,
+                      width: 2.2),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(15),
+                  child: Image.asset('assets/icons/icon_$id.png',
+                      width: 56, height: 56, cacheWidth: 144,
+                      filterQuality: FilterQuality.medium),
+                ),
+              ),
+              if (selected)
+                PositionedDirectional(
+                  end: -4,
+                  bottom: -4,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: s.accent,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                          color: dark ? Colors.black : Colors.white,
+                          width: 2),
+                    ),
+                    child: const Icon(Icons.check_rounded,
+                        size: 14, color: Colors.white),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(name,
+              style: TextStyle(
+                  color: fg.withValues(alpha: selected ? 0.95 : 0.6),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _display(bool dark, Color fg) {
     final t = s.t;
     final iconNames = [
@@ -419,6 +496,30 @@ class _SettingsPageState extends State<SettingsPage>
             onChanged: (i) => s.setShowNumberAtTop(i == 0)),
       ]),
       const SizedBox(height: 16),
+
+      _header(t.appIcon, dark),
+      Glass(
+        dark: dark,
+        radius: 22,
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                for (final id in AppSettings.appIcons)
+                  _appIconTile(id, dark, fg),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(t.appIconHint,
+                style: TextStyle(
+                    color: fg.withValues(alpha: 0.55), fontSize: 11.5)),
+          ],
+        ),
+      ),
+      const SizedBox(height: 18),
 
       _group(t.personalization, dark, [
         Padding(

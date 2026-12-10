@@ -17,7 +17,10 @@ import androidx.core.app.NotificationManagerCompat
  *
  * Shared by SmsReceiver and MmsReceiver. Deliberately simple: one
  * notification per sender (replaced by newer messages from the same
- * sender), tapping it opens MainActivity. No reply action / bubbles yet.
+ * sender), tapping it opens MainActivity. Incoming SMS that were written
+ * to the provider (default SMS app) also get Reply (inline RemoteInput),
+ * Mark as read and Delete actions, handled by NotificationActionReceiver.
+ * No bubbles.
  *
  * Privacy / behaviour settings are read from the same SharedPreferences
  * the Dart settings channel writes ("neon_message_settings"):
@@ -50,7 +53,24 @@ internal object SmsNotifier {
     private const val CHANNEL_ID = "neon_message_sms"
     private const val PREFS_NAME = "neon_message_settings"
 
-    fun notifyIncoming(context: Context, title: String, body: String) {
+    /** Notification id used for [address] (one notification per sender). */
+    fun idFor(address: String): Int = address.hashCode()
+
+    /**
+     * [msgId]/[threadId] are the provider row of the message (-1 when it
+     * could not be written, e.g. not the default SMS app, or for MMS); the
+     * Reply / Mark as read / Delete actions are only added when known.
+     * [subId] is the SIM the message arrived on (-1 = unknown/default),
+     * used so a reply goes out on the same SIM.
+     */
+    fun notifyIncoming(
+        context: Context,
+        title: String,
+        body: String,
+        msgId: Long = -1L,
+        threadId: Long = -1L,
+        subId: Int = -1
+    ) {
         try {
             val prefs =
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -68,7 +88,7 @@ internal object SmsNotifier {
             }
             val pendingIntent = PendingIntent.getActivity(
                 context,
-                title.hashCode(),
+                idFor(title),
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -79,6 +99,13 @@ internal object SmsNotifier {
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
+
+            if (msgId > 0) {
+                NotificationActionReceiver.addActions(
+                    context, builder, idFor(title), title, msgId, threadId, subId,
+                    NotifStrings.forContext(context)
+                )
+            }
 
             when (lockScreenMode) {
                 1 -> builder
@@ -114,7 +141,7 @@ internal object SmsNotifier {
             // silent no-op / SecurityException on some builds — swallow it;
             // the message is still in the provider for the UI to show.
             NotificationManagerCompat.from(context)
-                .notify(title.hashCode(), builder.build())
+                .notify(idFor(title), builder.build())
         } catch (e: Exception) {
             // Best effort only.
         }
@@ -126,6 +153,17 @@ internal object SmsNotifier {
         language.startsWith("ar") -> "رسالة جديدة"
         else -> "پیامک جدید"
     }
+
+    internal fun ensureChannel(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        ensureChannel(
+            context,
+            prefs.booleanPref("notifSound", true),
+            prefs.booleanPref("notifVibrate", false)
+        )
+    }
+
+    internal const val CHANNEL = CHANNEL_ID
 
     private fun ensureChannel(
         context: Context,

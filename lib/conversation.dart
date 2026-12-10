@@ -118,8 +118,8 @@ class _ConversationPageState extends State<ConversationPage> {
     _mmsSub = SmsBridge.mmsResults.stream.listen((r) {
       final m = _mmsTokens.remove(r.token);
       if (m == null || !mounted) return;
-      setState(() =>
-          m.status = r.ok ? DeliveryStatus.sent : DeliveryStatus.failed);
+      setState(
+          () => m.status = r.ok ? DeliveryStatus.sent : DeliveryStatus.failed);
       if (!r.ok) _toast(context, s.t.mmsFailed);
       _loadMessages();
     });
@@ -259,7 +259,11 @@ class _ConversationPageState extends State<ConversationPage> {
         controller.clear();
         scheduleAt = null;
       });
-      _toast(context, exactAlarm ? t.scheduleSet : '${t.scheduleSet} · ${t.scheduleMayDelay}');
+      _toast(
+          context,
+          exactAlarm
+              ? t.scheduleSet
+              : '${t.scheduleSet} · ${t.scheduleMayDelay}');
       _loadScheduled();
       return;
     }
@@ -431,7 +435,8 @@ class _ConversationPageState extends State<ConversationPage> {
 
   void _toggleMms() {
     final t = s.t;
-    if (attachment != null || (showSubject && subjectCtrl.text.trim().isNotEmpty)) {
+    if (attachment != null ||
+        (showSubject && subjectCtrl.text.trim().isNotEmpty)) {
       _toast(context, t.attachHint);
       return;
     }
@@ -513,8 +518,8 @@ class _ConversationPageState extends State<ConversationPage> {
   Future<void> _addFavorite() async {
     final t = s.t;
     final ctrl = TextEditingController(text: controller.text.trim());
-    final value = await showGlassSheet<String>(context,
-        builder: (sheetContext, dark) {
+    final value =
+        await showGlassSheet<String>(context, builder: (sheetContext, dark) {
       final fg = Skin.fg(dark);
       return Padding(
         padding: EdgeInsets.fromLTRB(
@@ -600,7 +605,8 @@ class _ConversationPageState extends State<ConversationPage> {
         if (!didPop && panelOpen) setState(() => panelOpen = false);
       },
       child: Scaffold(
-        body: Stack(
+        body: GlassScope(
+            child: Stack(
           children: [
             Positioned.fill(child: Wallpaper(s: s)),
             Positioned.fill(
@@ -661,7 +667,7 @@ class _ConversationPageState extends State<ConversationPage> {
               ),
             ),
           ],
-        ),
+        )),
       ),
     );
   }
@@ -761,8 +767,8 @@ class _ConversationPageState extends State<ConversationPage> {
     final t = s.t;
     final first = thread.messages.first.date;
     final label = first > 0
-        ? formatDate(DateTime.fromMillisecondsSinceEpoch(first), s.dateFormat,
-            t.code)
+        ? formatDate(
+            DateTime.fromMillisecondsSinceEpoch(first), s.dateFormat, t.code)
         : '${t.today} · ${formatDate(DateTime.now(), s.dateFormat, t.code)}';
     final grey = Skin.secondary(dark);
     return Padding(
@@ -856,7 +862,8 @@ class _ConversationPageState extends State<ConversationPage> {
           borderRadius: BorderRadius.circular(12),
           color: s.accent.withValues(alpha: 0.16),
         ),
-        child: Icon(icon, color: Skin.neon ? Skin.neonCyan : s.accent, size: 22),
+        child:
+            Icon(icon, color: Skin.neon ? Skin.neonCyan : s.accent, size: 22),
       );
 
   String _size(int bytes) {
@@ -881,8 +888,9 @@ class _ConversationPageState extends State<ConversationPage> {
                 (showSubject && subjectCtrl.text.trim().isNotEmpty);
             final counter = _counter;
             final mms = _mmsNeeded;
-            final showInfo =
-                mms || sims.length > 1 || (s.showCharCounter && value.text.isNotEmpty);
+            final showInfo = mms ||
+                sims.length > 1 ||
+                (s.showCharCounter && value.text.isNotEmpty);
             final att = attachment;
             return Column(
               mainAxisSize: MainAxisSize.min,
@@ -1033,8 +1041,8 @@ class _ConversationPageState extends State<ConversationPage> {
                               ),
                               Container(
                                   height: 0.7,
-                                  margin: const EdgeInsetsDirectional.only(
-                                      end: 10),
+                                  margin:
+                                      const EdgeInsetsDirectional.only(end: 10),
                                   color: Skin.hairline(dark)),
                             ],
                             Row(
@@ -1042,8 +1050,8 @@ class _ConversationPageState extends State<ConversationPage> {
                               children: [
                                 Expanded(
                                   child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        vertical: 7),
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 7),
                                     child: TextField(
                                       controller: controller,
                                       focusNode: focus,
@@ -1053,8 +1061,7 @@ class _ConversationPageState extends State<ConversationPage> {
                                       textInputAction: s.sendWithEnter
                                           ? TextInputAction.send
                                           : TextInputAction.newline,
-                                      style:
-                                          TextStyle(color: fg, fontSize: 16),
+                                      style: TextStyle(color: fg, fontSize: 16),
                                       decoration: InputDecoration(
                                         hintText: t.messageHint,
                                         hintStyle: TextStyle(
@@ -1093,9 +1100,8 @@ class _ConversationPageState extends State<ConversationPage> {
                                           color: has
                                               ? (Skin.neon ? null : s.accent)
                                               : grey.withValues(alpha: 0.35),
-                                          gradient: has
-                                              ? Skin.mineGradient()
-                                              : null,
+                                          gradient:
+                                              has ? Skin.mineGradient() : null,
                                         ),
                                         child: Icon(
                                             scheduleAt != null
@@ -1146,7 +1152,8 @@ class _ConversationPageState extends State<ConversationPage> {
   Widget _tilesPanel(bool dark, Color fg) {
     final t = s.t;
     final mms = _mmsNeeded;
-    final tiles = <({IconData icon, String label, VoidCallback onTap, bool on})>[
+    final tiles =
+        <({IconData icon, String label, VoidCallback onTap, bool on})>[
       (
         icon: Icons.sentiment_satisfied_alt_outlined,
         label: t.emoticon,
@@ -1212,8 +1219,7 @@ class _ConversationPageState extends State<ConversationPage> {
             itemCount: pages,
             onPageChanged: (i) => setState(() => panelPageIndex = i),
             itemBuilder: (context, p) {
-              final slice =
-                  tiles.skip(p * perPage).take(perPage).toList();
+              final slice = tiles.skip(p * perPage).take(perPage).toList();
               return LayoutBuilder(builder: (context, c) {
                 const gap = 10.0;
                 final w = (c.maxWidth - gap * 3) / 4;
@@ -1249,15 +1255,14 @@ class _ConversationPageState extends State<ConversationPage> {
                                             : fg.withValues(alpha: 0.85))),
                                 const SizedBox(height: 8),
                                 Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4),
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 4),
                                   child: Text(tile.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                          color:
-                                              tile.on ? Colors.white : fg,
+                                          color: tile.on ? Colors.white : fg,
                                           fontSize: 13,
                                           fontWeight: FontWeight.w800)),
                                 ),
@@ -1344,8 +1349,7 @@ class _ConversationPageState extends State<ConversationPage> {
                 final trimmed = before.skipLast(1).toString();
                 controller.value = TextEditingValue(
                     text: trimmed + v.text.substring(end),
-                    selection:
-                        TextSelection.collapsed(offset: trimmed.length));
+                    selection: TextSelection.collapsed(offset: trimmed.length));
               },
             )),
         Expanded(
@@ -1358,8 +1362,7 @@ class _ConversationPageState extends State<ConversationPage> {
               borderRadius: BorderRadius.circular(10),
               onTap: () => _insert(_kEmojis[i]),
               child: Center(
-                child: Text(_kEmojis[i],
-                    style: const TextStyle(fontSize: 26)),
+                child: Text(_kEmojis[i], style: const TextStyle(fontSize: 26)),
               ),
             ),
           ),
@@ -1404,8 +1407,8 @@ class _ConversationPageState extends State<ConversationPage> {
                     return InkWell(
                       onTap: () => _insert(f),
                       child: Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(
-                            12, 10, 2, 10),
+                        padding:
+                            const EdgeInsetsDirectional.fromSTEB(12, 10, 2, 10),
                         child: Row(
                           children: [
                             Expanded(
@@ -1477,9 +1480,8 @@ class _ConversationPageState extends State<ConversationPage> {
         },
       ),
       GlassMenuItem(
-        icon: thread.archived
-            ? Icons.unarchive_outlined
-            : Icons.archive_outlined,
+        icon:
+            thread.archived ? Icons.unarchive_outlined : Icons.archive_outlined,
         label: thread.archived ? t.unarchive : t.archive,
         onTap: () {
           s.toggleArchived(thread.address);
@@ -1735,8 +1737,8 @@ class _ConversationPageState extends State<ConversationPage> {
             ? AlignmentDirectional.centerEnd
             : AlignmentDirectional.centerStart,
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-              maxWidth: MediaQuery.sizeOf(context).width * 0.76),
+          constraints:
+              BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.76),
           child: GestureDetector(
             onLongPress: () => _messageMenu(m),
             child: Container(
@@ -1759,8 +1761,8 @@ class _ConversationPageState extends State<ConversationPage> {
                   if (m.attachKind == 'image')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
-                      child: _MmsImage(
-                          partId: m.partId, localPath: m.localPath),
+                      child:
+                          _MmsImage(partId: m.partId, localPath: m.localPath),
                     )
                   else if (m.attachKind.isNotEmpty)
                     Padding(
@@ -1797,8 +1799,7 @@ class _ConversationPageState extends State<ConversationPage> {
                   if (m.text.isNotEmpty)
                     SmartText(
                       text: m.text,
-                      style:
-                          TextStyle(color: color, fontSize: 16, height: 1.4),
+                      style: TextStyle(color: color, fontSize: 16, height: 1.4),
                       highlight: filledMine || s.bubbleStyle == 3
                           ? Colors.white
                           : (Skin.neon ? Skin.neonCyan : s.accent),

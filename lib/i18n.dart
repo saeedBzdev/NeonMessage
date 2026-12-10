@@ -254,6 +254,17 @@ class Strings {
   String get iconTheme4 => _p('iOS 26 clear glass', 'شیشه شفاف iOS 26',
       'زجاج شفاف iOS 26');
   String get iconTheme5 => _p('Pastel soft', 'پاستلی ملایم', 'باستيل ناعم');
+  String get appIcon => _p('App icon', 'آیکن برنامه', 'أيقونة التطبيق');
+  String get appIconBlue => _p('Blue', 'آبی', 'أزرق');
+  String get appIconPurple => _p('Purple', 'بنفش', 'بنفسجي');
+  String get appIconDark => _p('Dark', 'تیره', 'داكن');
+  String get appIconGreen => _p('Green', 'سبز', 'أخضر');
+  String get appIconHint => _p(
+      'The launcher may take a few seconds to show the new icon.',
+      'ممکن است چند ثانیه طول بکشد تا لانچر آیکن جدید را نشان دهد.',
+      'قد يستغرق المشغّل بضع ثوانٍ لعرض الأيقونة الجديدة.');
+  String get appIconFailed => _p("Couldn't change the icon",
+      'تغییر آیکن ممکن نشد', 'تعذّر تغيير الأيقونة');
   String get iconSize => _p('Icon size', 'اندازه آیکن‌ها', 'حجم الأيقونات');
   String get font => _p('Font', 'فونت', 'الخط');
   String get fontSize => _p('Font size', 'اندازه فونت', 'حجم الخط');

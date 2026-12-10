@@ -1295,6 +1295,10 @@ class MainActivity : FlutterActivity() {
                     )
                     "pickFont" -> pickFont(result)
                     "pickWallpaper" -> pickWallpaper(result)
+                    "getAppIcon" -> result.success(IconSwitcher.current(this))
+                    "setAppIcon" -> result.success(
+                        IconSwitcher.set(this, call.argument<String>("icon"))
+                    )
                     "set" -> {
                         val key = call.argument<String>("key")
                         val value = call.argument<Any>("value")

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.provider.Telephony
 
 /**
@@ -38,12 +39,21 @@ class SmsReceiver : BroadcastReceiver() {
             if (message.timestampMillis > 0) timestamp = message.timestampMillis
         }
 
+        // SIM the SMS arrived on (dual-SIM): replies from the notification
+        // go out on the same subscription.
+        val subId = intent.getIntExtra(
+            "android.telephony.extra.SUBSCRIPTION_INDEX",
+            intent.getIntExtra("subscription", -1)
+        )
+
         val isDefault =
             Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
 
         for ((sender, bodyBuilder) in bySender) {
             val body = bodyBuilder.toString()
 
+            var msgId = -1L
+            var threadId = -1L
             if (isDefault) {
                 try {
                     val values = ContentValues().apply {
@@ -53,16 +63,37 @@ class SmsReceiver : BroadcastReceiver() {
                         put(Telephony.Sms.Inbox.READ, 0)
                         put(Telephony.Sms.Inbox.SEEN, 0)
                     }
-                    context.contentResolver.insert(
-                        Telephony.Sms.Inbox.CONTENT_URI,
-                        values
-                    )
+                    if (subId >= 0) {
+                        values.put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+                    }
+                    var uri: Uri? = try {
+                        context.contentResolver.insert(
+                            Telephony.Sms.Inbox.CONTENT_URI,
+                            values
+                        )
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (uri == null && values.containsKey(Telephony.Sms.SUBSCRIPTION_ID)) {
+                        // Some providers reject the column; retry without it.
+                        values.remove(Telephony.Sms.SUBSCRIPTION_ID)
+                        uri = context.contentResolver.insert(
+                            Telephony.Sms.Inbox.CONTENT_URI,
+                            values
+                        )
+                    }
+                    if (uri != null) {
+                        msgId = uri.lastPathSegment?.toLongOrNull() ?: -1L
+                        context.contentResolver.query(
+                            uri, arrayOf(Telephony.Sms.THREAD_ID), null, null, null
+                        )?.use { c -> if (c.moveToFirst()) threadId = c.getLong(0) }
+                    }
                 } catch (e: Exception) {
                     // Still notify below so the user sees the message arrived.
                 }
             }
 
-            SmsNotifier.notifyIncoming(context, sender, body)
+            SmsNotifier.notifyIncoming(context, sender, body, msgId, threadId, subId)
         }
     }
 }

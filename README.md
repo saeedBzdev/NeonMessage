@@ -42,6 +42,13 @@ An **SMS/MMS app** that replaces the stock Android Messages app, in **iOS 26 Liq
 - ✉️ **تنظیمات ارسال**: ارسال با کلید اینتر، صدا هنگام ارسال، گزارش تحویل، شمارشگر نویسه‌ها، حذف نشانه‌های حروف لاتین هنگام ارسال (é→e)، پیام طولانی/گروهی در قالب فرا پیام (MMS)، **انتخاب سیم‌کارت** موقع ارسال (دو سیم‌کارت، SubscriptionManager)
   **Sending settings**: send with Enter, send sound, delivery reports, character counter, strip Latin diacritics (é→e), long/group messages as MMS, **SIM card selection** when sending (dual SIM via SubscriptionManager)
 
+- 🖼️ **آیکن قابل انتخاب برنامه** (۱.۳.۰): تنظیمات › نمایش › آیکن برنامه — آبی (پیش‌فرض)، بنفش، تیره، سبز؛ با activity-alias و PackageManager.setComponentEnabledSetting. لانچر ممکن است چند ثانیه طول بکشد تا به‌روز شود.
+  **Selectable app icon** (1.3.0): Settings › Display › App icon — blue (default), purple, dark, green; activity-alias switching. The launcher may take a few seconds to update.
+- 🔔 **دکمه‌های اعلان** (۱.۳.۰): پاسخ مستقیم از اعلان (با همان سیم‌کارتی که پیام رسیده)، خوانده شد، حذف — وقتی برنامه پیش‌فرض پیامک است.
+  **Notification actions** (1.3.0): inline Reply (sent on the SIM the SMS arrived on), Mark as read, Delete — when Neon Message is the default SMS app. Delete removes the message the notification shows; Mark as read marks the whole thread.
+- ⚡ **کارایی** (۱.۳.۰): یک BackdropGroup برای هر صفحه (یک بار بلور به‌جای یکی برای هر دکمه)، سقف sigma=24، سایه‌های ارزان برای ردیف‌ها، والپیپر شفق در یک CustomPaint، جست‌وجو با تأخیر ۱۵۰ms.
+  **Performance** (1.3.0): one BackdropGroup per screen (one backdrop capture/blur instead of one per pill), sigma capped at 24, cheap list shadows, aurora wallpaper in one CustomPaint, 150 ms search debounce.
+
 > ⚠️ محدودیت‌های صادقانه: ارسال واقعی MMS هنوز اسکلت است (گزینه‌های «فرا پیام» پرچم را به لایه کوتلین می‌فرستند ولی ارسال از مسیر SMS انجام می‌شود)؛ دریافت MMS هم اسکلت است. تاریخ قمری با الگوریتم حسابی (کویتي) محاسبه می‌شود و ممکن است ±۱ روز با تقویم رؤیت هلال فرق داشته باشد. ترجمه‌های پشتو/سورانی بهترین تلاش‌اند و بازبینی گویشور بومی می‌خواهند. بیلد و تست روی گوشی هنوز انجام نشده.
 > Honest limits: real MMS sending is still a skeleton (the as-MMS flags reach the Kotlin layer but sending falls back to the SMS path); MMS receiving is a skeleton too. Lunar Hijri dates use the arithmetic (Kuwaiti) algorithm and may differ ±1 day from sighting-based calendars. Pashto/Sorani translations are best-effort. Not yet built or device-tested.
 - 📦 بدون هیچ پکیج خارجی (فقط flutter_localizations) — بیلد تمیز و سبک
