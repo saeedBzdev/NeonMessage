@@ -44,6 +44,7 @@ internal object SmsStore {
     private const val KEY_SEQ = "seq"
     const val TYPE_INBOX = 1
     const val TYPE_SENT = 2
+    const val TYPE_OUTBOX = 4
     const val TYPE_FAILED = 5
     /** Tolerance when matching a pending entry against a provider row. */
     private const val MATCH_WINDOW_MS = 10 * 60 * 1000L
@@ -63,12 +64,13 @@ internal object SmsStore {
         val subId: Int,
         var type: Int,
         var read: Boolean,
-        val mms: Boolean
+        val mms: Boolean,
+        var status: Int = -1
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("id", id); put("address", address); put("body", body)
             put("date", date); put("dateSent", dateSent); put("subId", subId)
-            put("type", type); put("read", read); put("mms", mms)
+            put("type", type); put("read", read); put("mms", mms); put("status", status)
         }
 
         fun toMessageMap(): Map<String, Any?> = mapOf(
@@ -76,7 +78,13 @@ internal object SmsStore {
             "body" to body,
             "date" to date,
             "mine" to (type != TYPE_INBOX),
-            "status" to if (type == TYPE_FAILED) "failed" else "sent",
+            "status" to when {
+                type == TYPE_FAILED -> "failed"
+                type == TYPE_OUTBOX -> "sending"
+                status == SmsSender.STATUS_COMPLETE -> "delivered"
+                status == SmsSender.STATUS_FAILED -> "failed"
+                else -> "sent"
+            },
             "pending" to true
         )
 
@@ -85,7 +93,7 @@ internal object SmsStore {
                 o.optLong("id"), o.optString("address"), o.optString("body"),
                 o.optLong("date"), o.optLong("dateSent"), o.optInt("subId", -1),
                 o.optInt("type", TYPE_INBOX), o.optBoolean("read", false),
-                o.optBoolean("mms", false)
+                o.optBoolean("mms", false), o.optInt("status", -1)
             )
         }
     }
@@ -113,10 +121,13 @@ internal object SmsStore {
      */
     private fun rawInsert(
         context: Context, address: String, body: String, date: Long,
-        dateSent: Long, subId: Int, type: Int, read: Boolean
+        dateSent: Long, subId: Int, type: Int, read: Boolean, status: Int = -1
     ): Pair<Long, Long>? {
-        val target = if (type == TYPE_INBOX) Telephony.Sms.Inbox.CONTENT_URI
-        else Telephony.Sms.Sent.CONTENT_URI
+        val target = when (type) {
+            TYPE_INBOX -> Telephony.Sms.Inbox.CONTENT_URI
+            TYPE_OUTBOX -> Telephony.Sms.Outbox.CONTENT_URI
+            else -> Telephony.Sms.Sent.CONTENT_URI
+        }
         val values = ContentValues().apply {
             put(Telephony.Sms.ADDRESS, address)
             put(Telephony.Sms.BODY, body)
@@ -124,7 +135,8 @@ internal object SmsStore {
             if (dateSent > 0) put(Telephony.Sms.DATE_SENT, dateSent)
             put(Telephony.Sms.READ, if (read) 1 else 0)
             put(Telephony.Sms.SEEN, if (read) 1 else 0)
-            put(Telephony.Sms.TYPE, if (type == TYPE_INBOX) 1 else 2)
+            put(Telephony.Sms.TYPE, type)
+            if (type != TYPE_INBOX) put(Telephony.Sms.STATUS, status)
             if (subId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subId)
         }
         var failure = "null_uri"
@@ -137,6 +149,15 @@ internal object SmsStore {
             values.remove(Telephony.Sms.SUBSCRIPTION_ID)
             uri = try {
                 context.contentResolver.insert(target, values)
+            } catch (e: Exception) {
+                failure = e.javaClass.simpleName; null
+            }
+        }
+        if (idOf(uri) <= 0 && type != TYPE_INBOX) {
+            // Some vendor providers reject the box uri; the generic one
+            // takes the TYPE column as given.
+            uri = try {
+                context.contentResolver.insert(Telephony.Sms.CONTENT_URI, values)
             } catch (e: Exception) {
                 failure = e.javaClass.simpleName; null
             }
@@ -195,11 +216,17 @@ internal object SmsStore {
         return -1L to -1L
     }
 
-    /** A message we sent (app, notification reply, quick response, timed): always lands in Sent. */
-    fun recordSent(context: Context, address: String, body: String, subId: Int) {
+    /**
+     * An SMS we are about to send (app, notification reply, quick
+     * response, timed): written as Outbox with [status] (32 = waiting for a
+     * delivery report, -1 = none); SmsSender moves it to Sent / Failed.
+     * Returns the provider id, or the negative fallback id.
+     */
+    fun recordOutgoing(context: Context, address: String, body: String, subId: Int, status: Int): Long {
         val now = System.currentTimeMillis()
-        if (rawInsert(context, address, body, now, 0L, subId, TYPE_SENT, true) != null) return
-        addPending(context, address, body, now, 0L, subId, TYPE_SENT, true, false)
+        rawInsert(context, address, body, now, 0L, subId, TYPE_OUTBOX, true, status)
+            ?.let { return it.first }
+        return addPending(context, address, body, now, 0L, subId, TYPE_OUTBOX, true, false, status)
     }
 
     /** Local record of a sent MMS whose outbox row could not be written. */
@@ -230,7 +257,7 @@ internal object SmsStore {
 
     private fun addPending(
         context: Context, address: String, body: String, date: Long, dateSent: Long,
-        subId: Int, type: Int, read: Boolean, mms: Boolean
+        subId: Int, type: Int, read: Boolean, mms: Boolean, status: Int = -1
     ): Long {
         val id: Long
         synchronized(lock) {
@@ -239,7 +266,7 @@ internal object SmsStore {
             prefs.edit().putLong(KEY_SEQ, seq).commit()
             id = -seq // negative = local id, never clashes with provider _id
             val list = loadLocked(context)
-            list.add(Pending(id, address, body, date, dateSent, subId, type, read, mms))
+            list.add(Pending(id, address, body, date, dateSent, subId, type, read, mms, status))
             saveLocked(context, list)
         }
         notifyChanged()
@@ -257,6 +284,26 @@ internal object SmsStore {
         synchronized(lock) {
             val list = loadLocked(context)
             list.firstOrNull { it.id == id }?.type = type
+            saveLocked(context, list)
+        }
+        notifyChanged()
+    }
+
+    fun deleteById(context: Context, id: Long): Boolean {
+        val removed = synchronized(lock) {
+            val list = loadLocked(context)
+            val r = list.removeAll { it.id == id }
+            if (r) saveLocked(context, list)
+            r
+        }
+        if (removed) notifyChanged()
+        return removed
+    }
+
+    fun setStatus(context: Context, id: Long, status: Int) {
+        synchronized(lock) {
+            val list = loadLocked(context)
+            list.firstOrNull { it.id == id }?.status = status
             saveLocked(context, list)
         }
         notifyChanged()
@@ -303,8 +350,11 @@ internal object SmsStore {
             if (p.mms) continue
             if (existsInProvider(context, p)) { done.add(p.id); continue }
             if (p.type == TYPE_FAILED) continue
-            if (rawInsert(context, p.address, p.body, p.date, p.dateSent, p.subId, p.type, p.read) != null) {
+            val r = rawInsert(context, p.address, p.body, p.date, p.dateSent, p.subId,
+                p.type, p.read, p.status)
+            if (r != null) {
                 done.add(p.id)
+                if (p.type != TYPE_INBOX) SmsSender.remap(context, p.id, r.first)
             }
         }
         if (done.isEmpty()) return false

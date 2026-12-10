@@ -167,10 +167,19 @@
             </intent-filter>
         </receiver>
 
-        <!-- SMS delivery reports. Fired only by our own PendingIntent
-             (created in MainActivity when delivery reports are on), hence
-             exported=false. Handler is currently a logging skeleton (see
-             DeliveryReceiver.kt). -->
+        <!-- SMS sent results (one explicit PendingIntent per part, see
+             SmsSender.kt): Outbox -> Sent / Failed. -->
+        <receiver
+            android:name=".SmsSentReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.saeedbz.neonmessage.SMS_SENT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- SMS delivery reports. Fired only by our own explicit
+             PendingIntents (SmsSender, when delivery reports are on), hence
+             exported=false. Writes the provider STATUS (0/32/64). -->
         <receiver
             android:name=".DeliveryReceiver"
             android:exported="false">

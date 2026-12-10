@@ -290,9 +290,6 @@ class _ConversationPageState extends State<ConversationPage> {
       attachment = null;
       forceMms = false;
     });
-    if (s.sendSound) {
-      SystemSound.play(SystemSoundType.click);
-    }
     _scrollToEnd();
 
     if (asMms) {
@@ -313,6 +310,7 @@ class _ConversationPageState extends State<ConversationPage> {
         _toast(context,
             r.error == 'too_large' ? t.attachmentTooLarge : t.mmsFailed);
       } else {
+        _playSendSound();
         // Stays "Sending…" until the system reports the real result.
         _loadMessages();
       }
@@ -325,18 +323,124 @@ class _ConversationPageState extends State<ConversationPage> {
         asMms: false);
     if (!mounted) return;
     setState(() {
-      // Honest status: Sent once Android accepted it, Failed otherwise.
-      message.status = ok ? DeliveryStatus.sent : DeliveryStatus.failed;
+      // Honest status: "Sending…" (Outbox) until the radio's sent result
+      // moves the provider row to Sent / Failed; Failed right away when
+      // Android refused it.
+      message.status = ok ? DeliveryStatus.sending : DeliveryStatus.failed;
     });
-    if (ok) _loadMessages();
+    if (ok) {
+      _playSendSound();
+      _loadMessages();
+    }
+  }
+
+  void _playSendSound() {
+    if (s.sendSound) SettingsBridge.playSendSound(s.sendSoundName);
   }
 
   String _statusText(SmsMessage m, Strings t) => switch (m.status) {
-        DeliveryStatus.sending => t.sending,
+        DeliveryStatus.sending => t.statusSending,
         DeliveryStatus.delivered => t.delivered,
-        DeliveryStatus.failed => t.failed,
+        DeliveryStatus.failed => t.statusFailed,
         _ => t.sent,
       };
+
+  /// Tap on a failed SMS: send it again (the failed row is removed).
+  void _retryMenu(SmsMessage m) {
+    final t = s.t;
+    showGlassMenu(context, s, title: t.failed, items: [
+      GlassMenuItem(
+        icon: Icons.refresh_rounded,
+        label: t.retrySend,
+        onTap: () => _resend(m),
+      ),
+      GlassMenuItem(
+        icon: Icons.delete_outline_rounded,
+        label: t.delete,
+        destructive: true,
+        onTap: () async {
+          if (m.id != 0) await SmsBridge.deleteSmsId(m.id);
+          if (mounted) setState(() => widget.thread.messages.remove(m));
+        },
+      ),
+    ]);
+  }
+
+  Future<void> _resend(SmsMessage old) async {
+    final text = old.text;
+    if (text.isEmpty) return;
+    if (old.id != 0) await SmsBridge.deleteSmsId(old.id);
+    if (!mounted) return;
+    final message = SmsMessage(text,
+        mine: true,
+        time: _hhmm(DateTime.now()),
+        date: DateTime.now().millisecondsSinceEpoch,
+        status: DeliveryStatus.sending);
+    setState(() {
+      widget.thread.messages.remove(old);
+      widget.thread.messages.add(message);
+      widget.thread.lastDate = message.date;
+    });
+    _scrollToEnd();
+    final ok = await SmsBridge.sendSms(widget.thread.address, text,
+        subscriptionId: selectedSimId, deliveryReport: s.deliveryReports);
+    if (!mounted) return;
+    setState(() =>
+        message.status = ok ? DeliveryStatus.sending : DeliveryStatus.failed);
+    if (ok) {
+      _playSendSound();
+      _loadMessages();
+    }
+  }
+
+  /// Clock / ✓ / ✓✓ / ! (+ text label on the newest outgoing message).
+  Widget _statusMark(SmsMessage m, Strings t, Color base, bool filled,
+      {required bool label}) {
+    final status = m.status ?? DeliveryStatus.sent;
+    const red = Color(0xFFFF453A);
+    final delivered = filled ? const Color(0xFFB9F6FF) : s.accent;
+    final Color c = switch (status) {
+      DeliveryStatus.failed => red,
+      DeliveryStatus.delivered => delivered,
+      _ => base,
+    };
+    final Widget icon = switch (status) {
+      DeliveryStatus.sending =>
+        Icon(Icons.schedule_rounded, size: 13, color: c),
+      DeliveryStatus.sent => Icon(Icons.done_rounded, size: 15, color: c),
+      DeliveryStatus.delivered =>
+        Icon(Icons.done_all_rounded, size: 15, color: c),
+      DeliveryStatus.failed => Container(
+          width: 14,
+          height: 14,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(color: red, shape: BoxShape.circle),
+          child: const Text('!',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  height: 1.1,
+                  fontWeight: FontWeight.w900)),
+        ),
+    };
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        icon,
+        if (label) ...[
+          const SizedBox(width: 3),
+          Text(_statusText(m, t),
+              style: TextStyle(
+                  color: c,
+                  fontSize: 10.5,
+                  fontWeight: status == DeliveryStatus.delivered ||
+                          status == DeliveryStatus.failed
+                      ? FontWeight.w800
+                      : FontWeight.w600)),
+        ],
+      ],
+    );
+  }
 
   // ---- Panel actions ----
 
@@ -594,6 +698,13 @@ class _ConversationPageState extends State<ConversationPage> {
     final fg = Skin.fg(dark);
     final thread = widget.thread;
     final msgs = thread.messages;
+    var latestMineIdx = -1;
+    for (var k = msgs.length - 1; k >= 0; k--) {
+      if (msgs[k].mine) {
+        latestMineIdx = k;
+        break;
+      }
+    }
     final mq = MediaQuery.of(context);
     final kb = mq.viewInsets.bottom;
     if (kb > 160) _keyboardHeight = kb;
@@ -641,7 +752,9 @@ class _ConversationPageState extends State<ConversationPage> {
                           return KeyedSubtree(
                             key: ObjectKey(m),
                             child: _bubble(m, dark, fg, t,
-                                tail: lastOfGroup, tight: prevSame),
+                                tail: lastOfGroup,
+                                tight: prevSame,
+                                latestMine: m.mine && idx == latestMineIdx),
                           );
                         },
                       ),
@@ -1664,7 +1777,7 @@ class _ConversationPageState extends State<ConversationPage> {
   // ---- Bubbles ----
 
   Widget _bubble(SmsMessage m, bool dark, Color fg, Strings t,
-      {required bool tail, required bool tight}) {
+      {required bool tail, required bool tight, bool latestMine = false}) {
     final r = s.bubbleRadius.clamp(8.0, 32.0);
     final small = s.bubbleTail && tail ? 5.0 : r;
     // Directional: "mine" sits at the end side in LTR and RTL alike.
@@ -1726,10 +1839,8 @@ class _ConversationPageState extends State<ConversationPage> {
         color = textColor ?? (m.mine ? Colors.white : fg);
     }
     final filledMine = m.mine && s.bubbleStyle != 2;
-    final meta = m.mine
-        ? '${m.isMms ? t.mmsLabel : t.smsLabel} · ${m.time} · '
-            '${_statusText(m, t)}'
-        : '${m.isMms ? t.mmsLabel : t.smsLabel} · ${m.time}';
+    final meta = '${m.isMms ? t.mmsLabel : t.smsLabel} · ${m.time}';
+    final failed = m.mine && m.status == DeliveryStatus.failed;
     return Padding(
       padding: EdgeInsets.only(top: tight ? 2 : 10),
       child: Align(
@@ -1740,6 +1851,7 @@ class _ConversationPageState extends State<ConversationPage> {
           constraints:
               BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.76),
           child: GestureDetector(
+            onTap: failed && !m.isMms ? () => _retryMenu(m) : null,
             onLongPress: () => _messageMenu(m),
             child: Container(
               padding: pad,
@@ -1806,13 +1918,32 @@ class _ConversationPageState extends State<ConversationPage> {
                       t: t,
                     ),
                   const SizedBox(height: 2),
-                  Text(meta,
-                      style: TextStyle(
-                          color: m.status == DeliveryStatus.failed
-                              ? const Color(0xFFFF9F0A)
-                              : color.withValues(alpha: 0.65),
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600)),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(meta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: color.withValues(alpha: 0.65),
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      if (m.mine) ...[
+                        const SizedBox(width: 5),
+                        _statusMark(m, t, color.withValues(alpha: 0.75),
+                            filledMine || s.bubbleStyle == 3,
+                            label: latestMine),
+                      ],
+                    ],
+                  ),
+                  if (failed && latestMine && !m.isMms)
+                    Text(t.tapToRetry,
+                        style: TextStyle(
+                            color: color.withValues(alpha: 0.8),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600)),
                 ],
               ),
             ),

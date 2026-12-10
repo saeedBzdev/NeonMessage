@@ -277,12 +277,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         ) return false
         return try {
             val sm = SmsRole.smsManager(context, subId) ?: return false
-            val parts = sm.divideMessage(text)
-            if (parts.size <= 1) sm.sendTextMessage(address, null, text, null, null)
-            else sm.sendMultipartTextMessage(address, null, parts, null, null)
-            // Always recorded in Sent (fallback store if the write fails).
-            SmsStore.recordSent(context, address, text, subId)
-            true
+            // Outbox row + sent/delivery tracking (setting read natively).
+            SmsSender.send(context, sm, address, text, subId)
         } catch (e: Exception) {
             false
         }

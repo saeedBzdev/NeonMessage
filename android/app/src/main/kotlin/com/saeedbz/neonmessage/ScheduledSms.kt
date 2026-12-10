@@ -153,14 +153,12 @@ internal object ScheduledSms {
             PackageManager.PERMISSION_GRANTED) return false
         return try {
             val sm = SmsRole.smsManager(context, item.subId) ?: return false
-            val parts = sm.divideMessage(item.text)
+            var ok = false
             for (addr in item.address.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }) {
-                if (parts.size <= 1) sm.sendTextMessage(addr, null, item.text, null, null)
-                else sm.sendMultipartTextMessage(addr, null, parts, null, null)
-                // Always recorded in Sent (fallback store if the write fails).
-                SmsStore.recordSent(context, addr, item.text, item.subId)
+                // Outbox row + sent/delivery tracking (setting read natively).
+                if (SmsSender.send(context, sm, addr, item.text, item.subId)) ok = true
             }
-            true
+            ok
         } catch (e: Exception) {
             false
         }

@@ -73,6 +73,11 @@ class Strings {
   String get sent => _p('Sent', 'ارسال شد', 'تم الإرسال');
   String get delivered => _p('Delivered', 'تحویل داده شد', 'تم التسليم');
   String get failed => _p('Failed to send', 'ارسال ناموفق بود', 'فشل الإرسال');
+  String get statusSending => _p('Sending…', 'در حال ارسال', 'جارٍ الإرسال…');
+  String get statusFailed => _p('Failed', 'ناموفق', 'فشل');
+  String get tapToRetry =>
+      _p('Tap to retry', 'برای ارسال دوباره بزنید', 'اضغط لإعادة المحاولة');
+  String get retrySend => _p('Send again', 'ارسال دوباره', 'إعادة الإرسال');
   String get attach => _p('Attach', 'پیوست', 'إرفاق');
   String get attachHint => _p('Next message will be sent as MMS',
       'پیام بعدی به‌صورت MMS ارسال می‌شود',
@@ -305,6 +310,20 @@ class Strings {
   String get sendWithEnter =>
       _p('Send with Enter', 'ارسال با Enter', 'الإرسال بزر Enter');
   String get sendSound => _p('Send sound', 'صدای ارسال', 'صوت الإرسال');
+  String get soundOff => _p('Off', 'خاموش', 'إيقاف');
+  String soundName(String id) => switch (id) {
+        'swoosh' => _p('Swoosh', 'سوش', 'سوش'),
+        'pop' => _p('Pop', 'پاپ', 'فرقعة'),
+        'bubble' => _p('Bubble', 'حباب', 'فقاعة'),
+        'chime' => _p('Chime', 'زنگوله', 'رنين'),
+        'glass' => _p('Glass', 'شیشه', 'زجاج'),
+        _ => soundOff,
+      };
+  String get sendSoundHint => _p('Tap a sound to hear it',
+      'برای شنیدن هر صدا رویش بزنید', 'اضغط على صوت لسماعه');
+  String get phoneSilent => _p('Phone is on silent or Do Not Disturb',
+      'گوشی بی‌صدا یا در حالت مزاحم نشوید است',
+      'الهاتف في الوضع الصامت أو عدم الإزعاج');
   String get charCounter =>
       _p('Character counter', 'شمارنده نویسه‌ها', 'عدّاد الأحرف');
   String get stripDiacritics =>
@@ -487,6 +506,7 @@ class Strings {
       'Today': 'Bugün', 'Yesterday': 'Dün', 'Sending…': 'Gönderiliyor…',
       'Sent': 'Gönderildi', 'Delivered': 'Teslim edildi',
       'Failed to send': 'Gönderilemedi', 'Attach': 'Ekle',
+      'Failed': 'Başarısız', 'Send again': 'Tekrar gönder', 'Off': 'Kapalı',
       'Next message will be sent as MMS': 'Sonraki mesaj MMS olarak gönderilecek',
       'Call': 'Ara', 'Conversation details': 'Konuşma ayrıntıları',
       'To': 'Kime', 'Name or phone number': 'Ad veya telefon numarası',
@@ -572,6 +592,7 @@ class Strings {
       'Today': 'آج', 'Yesterday': 'کل', 'Sending…': 'بھیجا جا رہا ہے…',
       'Sent': 'بھیج دیا گیا', 'Delivered': 'پہنچ گیا',
       'Failed to send': 'بھیجنا ناکام رہا', 'Attach': 'منسلک کریں',
+      'Failed': 'ناکام', 'Send again': 'دوبارہ بھیجیں', 'Off': 'بند',
       'Next message will be sent as MMS': 'اگلا پیغام MMS کے طور پر بھیجا جائے گا',
       'Call': 'کال', 'Conversation details': 'گفتگو کی تفصیلات',
       'To': 'بنام', 'Name or phone number': 'نام یا فون نمبر',
@@ -657,6 +678,7 @@ class Strings {
       'Today': 'نن', 'Yesterday': 'پرون', 'Sending…': 'لیږل کیږي…',
       'Sent': 'ولیږل شو', 'Delivered': 'ورسید',
       'Failed to send': 'لیږل ناکام شول', 'Attach': 'ضمیمه کړئ',
+      'Failed': 'ناکام', 'Send again': 'بیا ولیږئ', 'Off': 'بند',
       'Next message will be sent as MMS': 'راتلونکی پیغام به د MMS په توګه ولیږل شي',
       'Call': 'زنګ', 'Conversation details': 'د خبرو جزئیات',
       'To': 'ته', 'Name or phone number': 'نوم یا د تلیفون شمیره',
@@ -742,6 +764,7 @@ class Strings {
       'Today': 'ئەمڕۆ', 'Yesterday': 'دوێنێ', 'Sending…': 'دەنێردرێت…',
       'Sent': 'نێردرا', 'Delivered': 'گەیشت',
       'Failed to send': 'ناردن سەرکەوتوو نەبوو', 'Attach': 'هاوپێچ بکە',
+      'Failed': 'سەرنەکەوت', 'Send again': 'دووبارە ناردن', 'Off': 'کوژاوە',
       'Next message will be sent as MMS': 'پەیامی داهاتوو وەک MMS دەنێردرێت',
       'Call': 'پەیوەندی', 'Conversation details': 'وردەکاری گفتوگۆ',
       'To': 'بۆ', 'Name or phone number': 'ناو یان ژمارەی تەلەفۆن',
@@ -827,6 +850,7 @@ class Strings {
       'Today': 'Сегодня', 'Yesterday': 'Вчера', 'Sending…': 'Отправка…',
       'Sent': 'Отправлено', 'Delivered': 'Доставлено',
       'Failed to send': 'Не удалось отправить', 'Attach': 'Прикрепить',
+      'Failed': 'Ошибка', 'Send again': 'Отправить снова', 'Off': 'Выкл.',
       'Next message will be sent as MMS': 'Следующее сообщение будет отправлено как MMS',
       'Call': 'Позвонить', 'Conversation details': 'Сведения о беседе',
       'To': 'Кому', 'Name or phone number': 'Имя или номер телефона',
@@ -912,6 +936,7 @@ class Strings {
       'Today': 'Heute', 'Yesterday': 'Gestern', 'Sending…': 'Wird gesendet…',
       'Sent': 'Gesendet', 'Delivered': 'Zugestellt',
       'Failed to send': 'Senden fehlgeschlagen', 'Attach': 'Anhängen',
+      'Failed': 'Fehlgeschlagen', 'Send again': 'Erneut senden', 'Off': 'Aus',
       'Next message will be sent as MMS': 'Die nächste Nachricht wird als MMS gesendet',
       'Call': 'Anrufen', 'Conversation details': 'Unterhaltungsdetails',
       'To': 'An', 'Name or phone number': 'Name oder Telefonnummer',
@@ -997,6 +1022,7 @@ class Strings {
       'Today': 'Aujourd’hui', 'Yesterday': 'Hier', 'Sending…': 'Envoi…',
       'Sent': 'Envoyé', 'Delivered': 'Distribué',
       'Failed to send': 'Échec de l’envoi', 'Attach': 'Joindre',
+      'Failed': 'Échec', 'Send again': 'Renvoyer', 'Off': 'Désactivé',
       'Next message will be sent as MMS': 'Le prochain message sera envoyé en MMS',
       'Call': 'Appeler', 'Conversation details': 'Détails de la conversation',
       'To': 'À', 'Name or phone number': 'Nom ou numéro de téléphone',

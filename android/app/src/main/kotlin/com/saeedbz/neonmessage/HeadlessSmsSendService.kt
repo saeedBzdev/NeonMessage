@@ -68,15 +68,7 @@ class HeadlessSmsSendService : Service() {
             }
         if (smsManager == null) return
 
-        val parts = smsManager.divideMessage(text)
-        if (parts.size <= 1) {
-            smsManager.sendTextMessage(address, null, text, null, null)
-        } else {
-            smsManager.sendMultipartTextMessage(address, null, parts, null, null)
-        }
-
-        // Always recorded in Sent; no default-app gate (unreliable on
-        // HyperOS). A failed write goes to the fallback store.
-        SmsStore.recordSent(applicationContext, address, text, -1)
+        // Outbox row + sent/delivery tracking (setting read natively).
+        SmsSender.send(applicationContext, smsManager, address, text, -1)
     }
 }

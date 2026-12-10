@@ -14,6 +14,8 @@
 - 🫧 **iOS 26 liquid-glass UI** — floating glass header pill and bottom dock with backdrop blur and specular highlights, and **3 skins**: Liquid Glass, Minimal and Neon.
 - 🖼️ **Wallpapers** — iOS 26, plain white, light grey, dark, aurora, or any picture from your gallery.
 - 🎨 **4 app icons** — blue, purple, dark and green, switchable from Settings › Display.
+- ✅ **Sent and delivered ticks** — clock while sending, ✓ Sent, ✓✓ Delivered (with delivery reports on) and a red ! for failed messages, tap to retry.
+- 🔊 **Send sounds** — Swoosh, Pop, Bubble, Chime or Glass (original synthesized sounds), or Off; silent / Do Not Disturb is respected.
 - ⏰ **Scheduled send** — write a message now, send it later.
 - 📎 **Attachments panel** — photos, camera, audio and quick-text favorites.
 - 🔔 **Notification actions** — Reply, Mark as read and Delete right from the notification.

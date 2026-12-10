@@ -870,6 +870,11 @@ class _SettingsPageState extends State<SettingsPage>
         _switchRow(Icons.volume_up_rounded, t.notifSound, fg, dark,
             s.notifSound, s.setNotifSound, GlassPalette.orange),
         _divider(dark),
+        _row(Icons.send_rounded, t.sendSound, fg, dark,
+            colors: GlassPalette.teal,
+            trailing: _value(t.soundName(s.sendSoundName), dark, chevron: true),
+            onTap: _pickSendSound),
+        _divider(dark),
         _switchRow(Icons.vibration_rounded, t.notifVibrate, fg, dark,
             s.notifVibrate, s.setNotifVibrate, GlassPalette.violet),
         _divider(dark),
@@ -887,9 +892,6 @@ class _SettingsPageState extends State<SettingsPage>
       _group(null, dark, [
         _switchRow(Icons.keyboard_return_rounded, t.sendWithEnter, fg, dark,
             s.sendWithEnter, s.setSendWithEnter, GlassPalette.teal),
-        _divider(dark),
-        _switchRow(Icons.volume_up_rounded, t.sendSound, fg, dark, s.sendSound,
-            s.setSendSound, GlassPalette.orange),
         _divider(dark),
         _switchRow(Icons.fact_check_rounded, t.deliveryReports, fg, dark,
             s.deliveryReports, s.setDeliveryReports, GlassPalette.green),
@@ -1077,6 +1079,73 @@ class _SettingsPageState extends State<SettingsPage>
           onTap: () => s.setDefaultSimId(sim.subscriptionId),
         ),
     ]);
+  }
+
+  /// Send-sound picker: tap a sound to select it and hear it.
+  void _pickSendSound() {
+    SettingsBridge.warmSendSound();
+    showGlassSheet<void>(context, builder: (sheetContext, dark) {
+      final fg = Skin.fg(dark);
+      final t = s.t;
+      return StatefulBuilder(builder: (context, setSheet) {
+        Widget item(String id, IconData icon) {
+          final selected = s.sendSoundName == id;
+          return InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () async {
+              s.setSendSoundName(id);
+              setSheet(() {});
+              if (id == 'off') return;
+              final played = await SettingsBridge.playSendSound(id);
+              if (!played && mounted) _toast(this.context, t.phoneSilent);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(children: [
+                Icon(icon, size: 22, color: selected ? s.accent : fg),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(t.soundName(id),
+                      style: TextStyle(
+                          color: fg,
+                          fontSize: 15.5,
+                          fontWeight:
+                              selected ? FontWeight.w800 : FontWeight.w600)),
+                ),
+                if (selected)
+                  Icon(Icons.check_rounded, size: 22, color: s.accent),
+              ]),
+            ),
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 12),
+                child: Text(t.sendSound,
+                    style: TextStyle(
+                        color: fg, fontSize: 16, fontWeight: FontWeight.w800)),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 12, top: 4),
+                child: Text(t.sendSoundHint,
+                    style:
+                        TextStyle(color: Skin.secondary(dark), fontSize: 12.5)),
+              ),
+              const SizedBox(height: 8),
+              item('off', Icons.volume_off_rounded),
+              for (final id in AppSettings.sendSounds)
+                item(id, Icons.music_note_rounded),
+            ],
+          ),
+        );
+      });
+    });
   }
 
   void _pickFont() {

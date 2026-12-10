@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.ClipData
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
-import android.app.PendingIntent
 import android.app.role.RoleManager
 import android.content.ContentValues
 import android.content.Context
@@ -854,6 +853,7 @@ class MainActivity : FlutterActivity() {
                         type == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
                             type == Telephony.Sms.MESSAGE_TYPE_QUEUED -> "sending"
                         sI >= 0 && c.getInt(sI) == Telephony.Sms.STATUS_COMPLETE -> "delivered"
+                        sI >= 0 && c.getInt(sI) == Telephony.Sms.STATUS_FAILED -> "failed"
                         else -> "sent"
                     }
                     out.add(
@@ -925,6 +925,18 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             android.util.Log.w(SmsStore.TAG, "deleteSms failed: ${e.javaClass.simpleName}")
             hadPending
+        }
+    }
+
+    /** Deletes one SMS row (provider id, or negative fallback id). */
+    private fun deleteSmsId(id: Long): Boolean {
+        if (id == 0L) return false
+        if (id < 0) return SmsStore.deleteById(this, id)
+        return try {
+            contentResolver.delete(Uri.parse("content://sms/$id"), null, null) > 0
+        } catch (e: Exception) {
+            android.util.Log.w(SmsStore.TAG, "deleteSmsId failed: ${e.javaClass.simpleName}")
+            false
         }
     }
 
@@ -1216,9 +1228,8 @@ class MainActivity : FlutterActivity() {
      * is best-effort and never fails the send.
      *
      * [subscriptionId] picks the SIM (-1 = system default). When
-     * [deliveryReport] is true a delivery PendingIntent is attached; the
-     * broadcast lands in DeliveryReceiver (currently a logging skeleton —
-     * it does not yet update message status in the provider/UI).
+     * [deliveryReport] is true a delivery PendingIntent is attached per
+     * part (SmsSender / DeliveryReceiver write the provider STATUS).
      *
      * [asMms] is ignored here: real MMS goes through the "sendMms" channel
      * method (MmsSender in Mms.kt — PDU + sendMultimediaMessage).
@@ -1234,36 +1245,10 @@ class MainActivity : FlutterActivity() {
         if (!hasPermission(Manifest.permission.SEND_SMS)) return false
         return try {
             val smsManager = smsManagerFor(subscriptionId) ?: return false
-
-            val parts = smsManager.divideMessage(text)
-            if (parts.size <= 1) {
-                smsManager.sendTextMessage(
-                    address,
-                    null,
-                    text,
-                    null,
-                    if (deliveryReport) deliveryPendingIntent(0) else null
-                )
-            } else {
-                val deliveryIntents: ArrayList<PendingIntent?>? =
-                    if (deliveryReport) {
-                        ArrayList(parts.indices.map { deliveryPendingIntent(it) })
-                    } else {
-                        null
-                    }
-                smsManager.sendMultipartTextMessage(
-                    address,
-                    null,
-                    parts,
-                    null,
-                    deliveryIntents
-                )
-            }
-
-            // Always recorded in Sent; no default-app gate (unreliable on
-            // HyperOS). A failed write goes to the fallback store.
-            SmsStore.recordSent(applicationContext, address, text, subscriptionId)
-            true
+            // Outbox row + per-part sent/delivery PendingIntents; the
+            // receivers move it to Sent/Failed and write the delivery STATUS.
+            SmsSender.send(applicationContext, smsManager, address, text,
+                subscriptionId, deliveryReport)
         } catch (e: Exception) {
             false
         }
@@ -1293,26 +1278,6 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             base
         }
-    }
-
-    /**
-     * Delivery-report PendingIntent for one message part. Fires
-     * [ACTION_SMS_DELIVERED] at DeliveryReceiver with resultCode
-     * Activity.RESULT_OK when the carrier confirms delivery. No address or
-     * body extras — nothing sensitive rides in the broadcast.
-     */
-    private fun deliveryPendingIntent(partIndex: Int): PendingIntent {
-        val intent = Intent(ACTION_SMS_DELIVERED).setPackage(packageName)
-        // Unique request code per send/part so concurrent sends do not
-        // overwrite each other's PendingIntent.
-        val requestCode =
-            ((System.currentTimeMillis() % 1_000_000L).toInt() * 16) + partIndex
-        return PendingIntent.getBroadcast(
-            this,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
     }
 
     // ------------------------------------------------------------------
@@ -1391,6 +1356,13 @@ class MainActivity : FlutterActivity() {
                     )
                     "pickFont" -> pickFont(result)
                     "pickWallpaper" -> pickWallpaper(result)
+                    "playSendSound" -> result.success(
+                        SendSound.play(this, call.argument<String>("name"))
+                    )
+                    "warmSendSound" -> {
+                        try { SendSound.warmUp(this) } catch (e: Exception) {}
+                        result.success(true)
+                    }
                     "getAppIcon" -> result.success(IconSwitcher.current(this))
                     "setAppIcon" -> result.success(
                         IconSwitcher.set(this, call.argument<String>("icon"))
@@ -1534,6 +1506,9 @@ class MainActivity : FlutterActivity() {
                     "getContacts" -> runAsync(result) { getContacts() }
                     "deleteSms" -> runAsync(result) {
                         deleteSms(call.argument<String>("address"), call.argument<String>("body"))
+                    }
+                    "deleteSmsId" -> runAsync(result) {
+                        deleteSmsId((call.argument<Number>("id") ?: 0).toLong())
                     }
                     "markRead" -> runAsync(result) {
                         markRead((call.argument<Number>("threadId") ?: -1).toLong(),

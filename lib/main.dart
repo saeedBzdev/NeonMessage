@@ -239,6 +239,13 @@ class SmsBridge {
     } catch (_) {}
   }
 
+  /// Deletes one SMS row by provider id (or negative fallback id).
+  static Future<void> deleteSmsId(int id) async {
+    try {
+      await _bridge.invokeMethod('deleteSmsId', {'id': id});
+    } catch (_) {}
+  }
+
   /// True when Neon Message currently holds the default SMS app role.
   static Future<bool> isDefaultSmsApp() async {
     try {
@@ -376,6 +383,30 @@ class SettingsBridge {
       return {};
     } on MissingPluginException {
       return {};
+    }
+  }
+
+  /// Plays a bundled send sound natively (SoundPool, sonification
+  /// attributes). False when the phone is silent / DND or [name] is off.
+  static Future<bool> playSendSound(String name) async {
+    if (name == 'off') return false;
+    try {
+      return await _bridge.invokeMethod<bool>('playSendSound', {'name': name}) ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<void> warmSendSound() async {
+    try {
+      await _bridge.invokeMethod('warmSendSound');
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
     }
   }
 
@@ -542,7 +573,10 @@ class AppSettings extends ChangeNotifier {
 
   // --- Sending ---
   bool sendWithEnter = false;
-  bool sendSound = true;
+  /// Send sound: off | swoosh (default) | pop | bubble | chime | glass.
+  String sendSoundName = 'swoosh';
+  static const sendSounds = ['swoosh', 'pop', 'bubble', 'chime', 'glass'];
+  bool get sendSound => sendSoundName != 'off';
   bool showCharCounter = true;
   bool stripDiacritics = false;
   bool longAsMms = false;
@@ -664,7 +698,14 @@ class AppSettings extends ChangeNotifier {
     textColorIndex =
         (m['textColorIndex'] as num?)?.toInt() ?? textColorIndex;
     sendWithEnter = (m['sendWithEnter'] as bool?) ?? sendWithEnter;
-    sendSound = (m['sendSound'] as bool?) ?? sendSound;
+    // 1.3.3 had an on/off switch (system click); keep an explicit "off".
+    final soundName = m['sendSoundName'] as String?;
+    if (soundName != null &&
+        (soundName == 'off' || sendSounds.contains(soundName))) {
+      sendSoundName = soundName;
+    } else if (m['sendSound'] == false) {
+      sendSoundName = 'off';
+    }
     showCharCounter = (m['showCharCounter'] as bool?) ?? showCharCounter;
     stripDiacritics = (m['stripDiacritics'] as bool?) ?? stripDiacritics;
     longAsMms = (m['longAsMms'] as bool?) ?? longAsMms;
@@ -825,7 +866,8 @@ class AppSettings extends ChangeNotifier {
       _set('textColorIndex', v, () => textColorIndex = v);
   void setSendWithEnter(bool v) =>
       _set('sendWithEnter', v, () => sendWithEnter = v);
-  void setSendSound(bool v) => _set('sendSound', v, () => sendSound = v);
+  void setSendSoundName(String v) =>
+      _set('sendSoundName', v, () => sendSoundName = v);
   void setShowCharCounter(bool v) =>
       _set('showCharCounter', v, () => showCharCounter = v);
   void setStripDiacritics(bool v) =>
@@ -1027,10 +1069,12 @@ String stripLatinDiacritics(String input) {
 /// What kind of sender a thread belongs to — drives the filter chips.
 enum SmsCategory { personal, service, otp, spam }
 
-/// Delivery state of an outgoing SMS (text label, no tick marks).
+/// Delivery state of an outgoing SMS (clock / ✓ / ✓✓ / ! under the bubble).
 enum DeliveryStatus { sending, sent, delivered, failed }
 
 class SmsMessage {
+  /// Provider SMS _id (>0), negative fallback-store id, 0 when local only.
+  final int id;
   final String text;
   final bool mine;
   final String time;
@@ -1045,7 +1089,8 @@ class SmsMessage {
   final String attachName;
   final String localPath; // local file of an attachment being sent
   SmsMessage(this.text,
-      {this.mine = false,
+      {this.id = 0,
+      this.mine = false,
       this.time = '',
       this.isMms = false,
       this.date = 0,
@@ -1189,6 +1234,7 @@ SmsMessage messageFromMap(Map<String, Object?> m, Strings t, String dateFormat) 
   final date = (m['date'] as num?)?.toInt() ?? 0;
   final mine = m['mine'] == true;
   return SmsMessage('${m['body'] ?? ''}',
+      id: m['isMms'] == true ? 0 : (m['id'] as num?)?.toInt() ?? 0,
       mine: mine,
       date: date,
       isMms: m['isMms'] == true,

@@ -1,43 +1,35 @@
 package com.saeedbz.neonmessage
 
-import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
 
 /**
- * Receives SMS delivery reports (MainActivity.ACTION_SMS_DELIVERED).
- *
- * When the user enables delivery reports, MainActivity attaches a
- * PendingIntent for this broadcast as the deliveryIntent of
- * SmsManager.sendTextMessage / sendMultipartTextMessage. The system fires
- * it once the carrier confirms delivery, with resultCode
- * Activity.RESULT_OK on success or an SmsManager.RESULT_ERROR_* code on
- * failure. Declared in the manifest with exported=false; the PendingIntent
- * is created by this app, so it can still deliver to a non-exported
- * receiver.
- *
- * SKELETON (honest): this only logs the outcome. It does not yet update
- * the message status in the Telephony provider or notify the Dart UI, so
- * a "delivered" tick in the UI cannot rely on this yet. Wiring that up
- * means carrying a message/row id in the PendingIntent extras and
- * updating Telephony.Sms.Sent.STATUS (or a Dart-side status store) here.
- * No address/body extras are sent today, and none are logged.
+ * Delivery report of one SMS part (MainActivity.ACTION_SMS_DELIVERED),
+ * created by SmsSender only when "Delivery reports" is on. The status is
+ * read from the status-report PDU (SmsMessage.createFromPdu(pdu, format)
+ * .status) and written to the provider row as STATUS 0 / 32 / 64; a
+ * multipart message counts as delivered only when every part is. Only the
+ * row id / track key ride in the intent — no address or body, nothing
+ * logged but the outcome class.
  */
 class DeliveryReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != MainActivity.ACTION_SMS_DELIVERED) return
-        val delivered = resultCode == Activity.RESULT_OK
-        Log.d(
-            TAG,
-            if (delivered) {
-                "SMS delivery confirmed"
-            } else {
-                "SMS delivery failed (resultCode=$resultCode)"
-            }
-        )
+        val key = intent.getLongExtra(SmsSender.EXTRA_KEY, -1L)
+        if (key < 0) return
+        val part = intent.getIntExtra(SmsSender.EXTRA_PART, 0)
+        val status = SmsSender.parseStatus(intent, resultCode)
+        val pr = goAsync()
+        Thread {
+            try {
+                SmsSender.onDelivered(context.applicationContext, key, part, status)
+            } catch (e: Exception) {
+                Log.w(TAG, "delivery update failed: ${e.javaClass.simpleName}")
+            } finally { pr.finish() }
+        }.start()
     }
 
     private companion object {
