@@ -140,7 +140,7 @@ internal object ScheduledSms {
         save(context, items)
         if (!ok) {
             val fa = context.getSharedPreferences("neon_message_settings", Context.MODE_PRIVATE)
-                .getString("language", "fa")
+                .getString("language", "en")
             val body = when (fa) {
                 "fa" -> "پیام زمان‌بندی‌شده ارسال نشد"
                 "ar" -> "لم يتم إرسال الرسالة المجدولة"

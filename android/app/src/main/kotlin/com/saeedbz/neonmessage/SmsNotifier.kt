@@ -35,7 +35,7 @@ import androidx.core.app.NotificationManagerCompat
  *          notification in this mode — tap to open the app.
  *      2 = hidden: app name + generic body, VISIBILITY_SECRET (nothing
  *          shown on a secure lock screen).
- *  - "language" (String, default "fa"): picks the generic body text.
+ *  - "language" (String, default "en"): picks the generic body text.
  *  - "notifSound" (Boolean, default true) / "notifVibrate" (Boolean,
  *    default false, matching the Dart defaults): on Android 8+ sound and
  *    vibration belong to the notification *channel*, which Android only
@@ -77,7 +77,7 @@ internal object SmsNotifier {
             if (!prefs.booleanPref("notifMessages", true)) return
 
             val lockScreenMode = prefs.intPref("lockScreenMode", 0)
-            val genericBody = genericBody(prefs.stringPref("language", "fa"))
+            val genericBody = genericBody(prefs.stringPref("language", "en"))
             val notifSound = prefs.booleanPref("notifSound", true)
             val notifVibrate = prefs.booleanPref("notifVibrate", false)
 
@@ -149,9 +149,9 @@ internal object SmsNotifier {
 
     /** Generic redacted body, in the user's app language (fa default). */
     private fun genericBody(language: String): String = when {
-        language.startsWith("en") -> "New message"
+        language.startsWith("fa") -> "پیامک جدید"
         language.startsWith("ar") -> "رسالة جديدة"
-        else -> "پیامک جدید"
+        else -> "New message"
     }
 
     internal fun ensureChannel(context: Context) {

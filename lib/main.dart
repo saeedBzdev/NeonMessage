@@ -491,7 +491,7 @@ class SettingsBridge {
 
 class AppSettings extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
-  String language = 'fa'; // fa | en | ar | tr | ur | ps | ku | ru | de | fr
+  String language = 'en'; // default for fresh installs; fa | en | ar | tr | ur | ps | ku | ru | de | fr
   int accentIndex = 0;
   double glass = 0.75; // liquid-glass intensity 0..1
   bool notifMessages = true;
@@ -633,7 +633,10 @@ class AppSettings extends ChangeNotifier {
     customFontName = (m['customFontName'] as String?) ?? customFontName;
     customFontPath = (m['customFontPath'] as String?) ?? customFontPath;
     fontScale = (m['fontScale'] as num?)?.toDouble() ?? fontScale;
-    dateFormat = (m['dateFormat'] as String?) ?? dateFormat;
+    // No saved choice: Solar Hijri for Persian, Gregorian otherwise
+    // (fresh installs now start in English).
+    dateFormat = (m['dateFormat'] as String?) ??
+        (language == 'fa' ? 'solar' : 'gregorian');
     bubbleStyle = (m['bubbleStyle'] as num?)?.toInt() ?? bubbleStyle;
     bubbleTail = (m['bubbleTail'] as bool?) ?? bubbleTail;
     wallpaper = (m['wallpaper'] as String?) ??
