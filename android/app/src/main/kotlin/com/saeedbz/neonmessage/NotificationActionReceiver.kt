@@ -17,7 +17,7 @@ import androidx.core.content.ContextCompat
 import java.util.Locale
 
 /** Localised strings for the notification actions (app language, else device). */
-internal class NotifStrings(
+class NotifStrings(
     val reply: String,
     val replyHint: String,
     val markRead: String,
