@@ -46,8 +46,10 @@ class SmsReceiver : BroadcastReceiver() {
             intent.getIntExtra("subscription", -1)
         )
 
-        val isDefault =
-            Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
+        // RoleManager (Android 10+) first, getDefaultSmsPackage as fallback:
+        // on HyperOS/MIUI getDefaultSmsPackage alone can disagree with the
+        // role actually held.
+        val isDefault = SmsRole.isDefault(context)
 
         for ((sender, bodyBuilder) in bySender) {
             val body = bodyBuilder.toString()
@@ -93,7 +95,10 @@ class SmsReceiver : BroadcastReceiver() {
                 }
             }
 
-            SmsNotifier.notifyIncoming(context, sender, body, msgId, threadId, subId)
+            SmsNotifier.notifyIncoming(
+                context, sender, body, msgId, threadId, subId,
+                withActions = true, timestamp = timestamp
+            )
         }
     }
 }

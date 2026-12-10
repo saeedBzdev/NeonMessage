@@ -34,8 +34,8 @@
     <application
         android:label="Neon Message"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher_blue"
-        android:roundIcon="@mipmap/ic_launcher_blue_round"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"

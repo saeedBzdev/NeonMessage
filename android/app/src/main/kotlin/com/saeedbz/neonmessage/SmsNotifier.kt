@@ -11,15 +11,19 @@ import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 
 /**
  * Posts the "new message" notification for incoming SMS/MMS.
  *
  * Shared by SmsReceiver and MmsReceiver. Deliberately simple: one
  * notification per sender (replaced by newer messages from the same
- * sender), tapping it opens MainActivity. Incoming SMS that were written
- * to the provider (default SMS app) also get Reply (inline RemoteInput),
- * Mark as read and Delete actions, handled by NotificationActionReceiver.
+ * sender), tapping it opens MainActivity. Every incoming SMS gets Reply
+ * (inline RemoteInput), Mark as read and Delete actions, handled by
+ * NotificationActionReceiver (which resolves the provider row lazily when
+ * it was not known at notify time). Small icon is the white monochrome
+ * speech bubble (res/drawable/ic_stat_message.xml), tinted accent blue.
+ * Expandable (MessagingStyle / BigTextStyle), grouped per thread.
  * No bubbles.
  *
  * Privacy / behaviour settings are read from the same SharedPreferences
@@ -56,12 +60,20 @@ internal object SmsNotifier {
     /** Notification id used for [address] (one notification per sender). */
     fun idFor(address: String): Int = address.hashCode()
 
+    /** Accent blue (#1E8BFF) used as the notification colour. */
+    internal const val ACCENT = 0xFF1E8BFF.toInt()
+
+    /** White monochrome speech-bubble small icon. */
+    internal val SMALL_ICON = R.drawable.ic_stat_message
+
     /**
      * [msgId]/[threadId] are the provider row of the message (-1 when it
-     * could not be written, e.g. not the default SMS app, or for MMS); the
-     * Reply / Mark as read / Delete actions are only added when known.
+     * could not be written / is not known yet; NotificationActionReceiver
+     * then looks it up by address). [withActions] = incoming SMS: always
+     * add Reply / Mark as read / Delete (the address is always known).
      * [subId] is the SIM the message arrived on (-1 = unknown/default),
-     * used so a reply goes out on the same SIM.
+     * used so a reply goes out on the same SIM. [timestamp] is the
+     * message time shown in the notification.
      */
     fun notifyIncoming(
         context: Context,
@@ -69,7 +81,9 @@ internal object SmsNotifier {
         body: String,
         msgId: Long = -1L,
         threadId: Long = -1L,
-        subId: Int = -1
+        subId: Int = -1,
+        withActions: Boolean = false,
+        timestamp: Long = System.currentTimeMillis()
     ) {
         try {
             val prefs =
@@ -94,13 +108,18 @@ internal object SmsNotifier {
             )
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setSmallIcon(SMALL_ICON)
+                .setColor(ACCENT)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setAutoCancel(true)
+                .setShowWhen(true)
+                .setWhen(timestamp)
+                .setGroup(if (threadId > 0) "neon_thread_$threadId" else "neon_addr_$title")
                 .setContentIntent(pendingIntent)
 
-            if (msgId > 0) {
+            // Actions in every lock-screen mode (0/1/2).
+            if (withActions || msgId > 0) {
                 NotificationActionReceiver.addActions(
                     context, builder, idFor(title), title, msgId, threadId, subId,
                     NotifStrings.forContext(context)
@@ -111,16 +130,29 @@ internal object SmsNotifier {
                 1 -> builder
                     .setContentTitle(title)
                     .setContentText(genericBody)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(genericBody))
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 2 -> builder
                     .setContentTitle("Neon Message")
                     .setContentText(genericBody)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(genericBody))
                     .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-                else -> builder
-                    .setContentTitle(title)
-                    .setContentText(body)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                else -> {
+                    builder
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    if (withActions) {
+                        val me = Person.Builder().setName(NotifStrings.forContext(context).you).build()
+                        val sender = Person.Builder().setName(title).setKey(title).build()
+                        builder.setStyle(
+                            NotificationCompat.MessagingStyle(me)
+                                .addMessage(body, timestamp, sender)
+                        )
+                    } else {
+                        builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    }
+                }
             }
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {

@@ -67,8 +67,9 @@ class NotifStrings(
  * Handles the Reply / Mark as read / Delete actions of the incoming-SMS
  * notification. exported=false: only our own explicit PendingIntents
  * (built in [addActions]) can reach it. All provider writes need Neon
- * Message to be the default SMS app — the actions are only added for
- * messages that were written to the provider, i.e. when it was default.
+ * Message to be the default SMS app. The actions are added to every
+ * incoming SMS; when the provider row was not known at notify time
+ * (msgId <= 0) it is resolved here by address (newest inbox message).
  * The provider change is picked up by MainActivity's content observer
  * ("smsChanged"), so an open UI refreshes by itself.
  */
@@ -153,8 +154,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         val notifId = intent.getIntExtra(EX_NOTIF, 0)
         val address = intent.getStringExtra(EX_ADDR) ?: return
-        val msgId = intent.getLongExtra(EX_MSG, -1L)
-        val threadId = intent.getLongExtra(EX_THREAD, -1L)
+        val extraMsgId = intent.getLongExtra(EX_MSG, -1L)
+        val extraThreadId = intent.getLongExtra(EX_THREAD, -1L)
         val subId = intent.getIntExtra(EX_SUB, -1)
         val replyText = if (action == ACTION_REPLY) {
             RemoteInput.getResultsFromIntent(intent)
@@ -165,6 +166,15 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
+                var msgId = extraMsgId
+                var threadId = extraThreadId
+                if (msgId <= 0 || threadId <= 0) {
+                    val found = resolveLatest(app, address)
+                    if (found != null) {
+                        if (msgId <= 0) msgId = found.first
+                        if (threadId <= 0) threadId = found.second
+                    }
+                }
                 when (action) {
                     ACTION_READ -> {
                         markRead(app, msgId, threadId)
@@ -191,6 +201,39 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }.start()
+    }
+
+    /**
+     * Newest inbox message (_id, thread_id) from [address]: exact match,
+     * then PHONE_NUMBERS_EQUAL, then a last-9-digits LIKE match (handles
+     * +98 / 0 prefixes). null if nothing found or not readable.
+     */
+    private fun resolveLatest(context: Context, address: String): Pair<Long, Long>? {
+        val inbox = Uri.parse("content://sms/inbox")
+        val proj = arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID)
+        val digits = address.filter { it.isDigit() }
+        val tries = mutableListOf<Pair<String, Array<String>>>(
+            "${Telephony.Sms.ADDRESS} = ?" to arrayOf(address),
+            "PHONE_NUMBERS_EQUAL(${Telephony.Sms.ADDRESS}, ?)" to arrayOf(address)
+        )
+        if (digits.length >= 9) {
+            tries.add("${Telephony.Sms.ADDRESS} LIKE ?" to arrayOf("%" + digits.takeLast(9)))
+        }
+        for ((sel, args) in tries) {
+            try {
+                context.contentResolver.query(
+                    inbox, proj, sel, args, "${Telephony.Sms.DATE} DESC LIMIT 1"
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        val id = c.getLong(0)
+                        if (id > 0) return id to c.getLong(1)
+                    }
+                }
+            } catch (e: Exception) {
+                // Some providers reject a selection form; try the next one.
+            }
+        }
+        return null
     }
 
     private fun cancel(context: Context, notifId: Int) {
@@ -276,7 +319,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
             )
             val line = if (ok) "${s.you}: $text" else "${s.notSent}: $text"
             val b = NotificationCompat.Builder(context, SmsNotifier.CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setSmallIcon(SmsNotifier.SMALL_ICON)
+                .setColor(SmsNotifier.ACCENT)
+                .setShowWhen(true)
                 .setContentTitle(address)
                 .setContentText(line)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(line))
