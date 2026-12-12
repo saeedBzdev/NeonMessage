@@ -10,7 +10,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'dates.dart';
+import 'drafts.dart';
 import 'i18n.dart';
+import 'otp.dart';
+import 'swipe_actions.dart';
 
 part 'ui_kit.dart';
 part 'home.dart';
@@ -87,9 +90,27 @@ class SmsBridge {
   /// Fires when a message notification was tapped while the app was running.
   static final openThreadIntents = StreamController<void>.broadcast();
 
+  /// Backup / restore progress from Kotlin: (phase, done, total).
+  static final backupProgress =
+      StreamController<({String phase, int done, int total})>.broadcast();
+
+  /// An MMS audio part finished playing (partId).
+  static final audioDone = StreamController<int>.broadcast();
+
   static void init() {
     _bridge.setMethodCallHandler((call) async {
       if (call.method == 'smsChanged') changes.add(null);
+      if (call.method == 'backupProgress' && call.arguments is Map) {
+        final m = call.arguments as Map;
+        backupProgress.add((
+          phase: '${m['phase']}',
+          done: (m['done'] as num?)?.toInt() ?? 0,
+          total: (m['total'] as num?)?.toInt() ?? 0,
+        ));
+      }
+      if (call.method == 'audioDone' && call.arguments is Map) {
+        audioDone.add(((call.arguments as Map)['partId'] as num?)?.toInt() ?? -1);
+      }
       if (call.method == 'composeIntent') composeIntents.add(null);
       if (call.method == 'openThread') openThreadIntents.add(null);
       if (call.method == 'mmsResult' && call.arguments is Map) {
@@ -112,6 +133,43 @@ class SmsBridge {
       return null;
     }
   }
+
+  static Future<bool> _bool(String method, [Map<String, Object?>? args]) async {
+    try {
+      return await _bridge.invokeMethod<bool>(method, args) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Starts (or retries) downloading an incoming MMS (notification row id).
+  static Future<bool> downloadMms(int id) => _bool('downloadMms', {'id': id});
+
+  /// Marks the newest received message of a thread unread.
+  static Future<bool> markUnread(int threadId) =>
+      _bool('markUnread', {'threadId': threadId});
+
+  /// Mirrors a composer draft into Android's SMS provider (empty = remove).
+  static Future<bool> saveDraft(int threadId, String address, String text) =>
+      _bool('saveDraft', {'threadId': threadId, 'address': address, 'text': text});
+
+  /// Plays an MMS audio part, or stops it when it is already playing.
+  static Future<bool> toggleAudio(int partId) =>
+      _bool('toggleAudio', {'partId': partId});
+
+  static Future<bool> stopAudio() => _bool('stopAudio');
+
+  /// Running APK version {versionName, versionCode}, read at runtime.
+  static Future<Map<String, Object?>?> appInfo() => _map('appInfo');
+
+  /// Opens the system "save as" picker and writes a backup zip there.
+  /// Result {ok, sms, mms, skipped, error}.
+  static Future<Map<String, Object?>?> exportBackup() => _map('exportBackup');
+
+  /// Opens the system file picker and restores a backup zip.
+  static Future<Map<String, Object?>?> importBackup() => _map('importBackup');
 
   /// Pending sms:/share compose request {address, body}, or null.
   static Future<Map<String, Object?>?> takeCompose() => _map('takeCompose');
@@ -724,6 +782,9 @@ class AppSettings extends ChangeNotifier {
       await registerCustomFont(customFontPath);
     }
     store.loadFrom(m);
+    drafts
+      ..loadFrom(m['drafts'])
+      ..onPersist = (json) => SettingsBridge.save('drafts', json);
     notifyListeners();
   }
 
@@ -1029,6 +1090,9 @@ class NeonStore extends ChangeNotifier {
 /// App-wide trash store (single instance).
 final store = NeonStore();
 
+/// Unsent composer text per conversation (see drafts.dart).
+final drafts = DraftStore();
+
 /// Strips Latin diacritics/accents (é→e, ü→u, ñ→n, ç→c …) for the
 /// "remove Latin marks when sending" option. Persian/Arabic text is
 /// left untouched.
@@ -1088,6 +1152,11 @@ class SmsMessage {
   final int partId; // provider part id of the attachment, -1 when none
   final String attachName;
   final String localPath; // local file of an attachment being sent
+  /// Incoming MMS not downloaded yet: '' (normal) | download | downloading
+  /// | failed | expired.
+  final String mmsState;
+  final int mmsSize; // bytes announced by the carrier, 0 when unknown
+  final List<int> moreImages; // further picture parts after [partId]
   SmsMessage(this.text,
       {this.id = 0,
       this.mine = false,
@@ -1100,7 +1169,12 @@ class SmsMessage {
       this.attachKind = '',
       this.partId = -1,
       this.attachName = '',
-      this.localPath = ''});
+      this.localPath = '',
+      this.mmsState = '',
+      this.mmsSize = 0,
+      this.moreImages = const []});
+
+  bool get needsDownload => mmsState.isNotEmpty;
 }
 
 class SmsThread {
@@ -1243,6 +1317,13 @@ SmsMessage messageFromMap(Map<String, Object?> m, Strings t, String dateFormat) 
       attachKind: '${m['attachKind'] ?? ''}',
       partId: (m['partId'] as num?)?.toInt() ?? -1,
       attachName: '${m['attachName'] ?? ''}',
+      mmsState: '${m['mmsState'] ?? ''}',
+      mmsSize: (m['mmsSize'] as num?)?.toInt() ?? 0,
+      moreImages: [
+        if (m['moreImages'] is List)
+          for (final v in m['moreImages'] as List)
+            if (v is num) v.toInt(),
+      ],
       time: messageTime(date, t, dateFormat),
       status: !mine
           ? null

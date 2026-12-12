@@ -3,12 +3,16 @@ package com.saeedbz.neonmessage
 import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
+import android.widget.Toast
 import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -23,7 +27,9 @@ class NotifStrings(
     val markRead: String,
     val delete: String,
     val you: String,
-    val notSent: String
+    val notSent: String,
+    val copyCode: String = "Copy code",
+    val codeCopied: String = "Code copied"
 ) {
     companion object {
         fun forContext(context: Context): NotifStrings {
@@ -35,25 +41,40 @@ class NotifStrings(
             } ?: Locale.getDefault().language
             return when {
                 lang.startsWith("fa") -> NotifStrings(
-                    "پاسخ", "پیام…", "خوانده شد", "حذف", "شما", "ارسال نشد"
+                    "پاسخ", "پیام…", "خوانده شد", "حذف", "شما", "ارسال نشد",
+                    "کپی کد", "کد کپی شد"
                 )
                 lang.startsWith("ar") -> NotifStrings(
-                    "رد", "رسالة…", "تمييز كمقروء", "حذف", "أنت", "لم يتم الإرسال"
+                    "رد", "رسالة…", "تمييز كمقروء", "حذف", "أنت", "لم يتم الإرسال",
+                    "نسخ الرمز", "تم نسخ الرمز"
                 )
                 lang.startsWith("ur") -> NotifStrings(
-                    "جواب", "پیغام…", "پڑھا ہوا", "حذف کریں", "آپ", "نہیں بھیجا گیا"
+                    "جواب", "پیغام…", "پڑھا ہوا", "حذف کریں", "آپ", "نہیں بھیجا گیا",
+                    "کوڈ کاپی کریں", "کوڈ کاپی ہو گیا"
                 )
                 lang.startsWith("tr") -> NotifStrings(
-                    "Yanıtla", "Mesaj…", "Okundu", "Sil", "Siz", "Gönderilemedi"
+                    "Yanıtla", "Mesaj…", "Okundu", "Sil", "Siz", "Gönderilemedi",
+                    "Kodu kopyala", "Kod kopyalandı"
                 )
                 lang.startsWith("ru") -> NotifStrings(
-                    "Ответить", "Сообщение…", "Прочитано", "Удалить", "Вы", "Не отправлено"
+                    "Ответить", "Сообщение…", "Прочитано", "Удалить", "Вы", "Не отправлено",
+                    "Копировать код", "Код скопирован"
                 )
                 lang.startsWith("de") -> NotifStrings(
-                    "Antworten", "Nachricht…", "Als gelesen markieren", "Löschen", "Du", "Nicht gesendet"
+                    "Antworten", "Nachricht…", "Als gelesen markieren", "Löschen", "Du", "Nicht gesendet",
+                    "Code kopieren", "Code kopiert"
                 )
                 lang.startsWith("fr") -> NotifStrings(
-                    "Répondre", "Message…", "Marquer comme lu", "Supprimer", "Vous", "Non envoyé"
+                    "Répondre", "Message…", "Marquer comme lu", "Supprimer", "Vous", "Non envoyé",
+                    "Copier le code", "Code copié"
+                )
+                lang.startsWith("ps") -> NotifStrings(
+                    "Reply", "Message…", "Mark as read", "Delete", "You", "Not sent",
+                    "کوډ کاپي کړئ", "کوډ کاپي شو"
+                )
+                lang.startsWith("ku") -> NotifStrings(
+                    "Reply", "Message…", "Mark as read", "Delete", "You", "Not sent",
+                    "کۆدەکە کۆپی بکە", "کۆدەکە کۆپی کرا"
                 )
                 else -> NotifStrings(
                     "Reply", "Message…", "Mark as read", "Delete", "You", "Not sent"
@@ -79,6 +100,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_REPLY = "com.saeedbz.neonmessage.NOTIF_REPLY"
         const val ACTION_READ = "com.saeedbz.neonmessage.NOTIF_READ"
         const val ACTION_DELETE = "com.saeedbz.neonmessage.NOTIF_DELETE"
+        const val ACTION_COPY_CODE = "com.saeedbz.neonmessage.NOTIF_COPY_CODE"
+        private const val EX_CODE = "otpCode"
         const val KEY_REPLY = "neon_reply_text"
         private const val EX_NOTIF = "notifId"
         private const val EX_ADDR = "address"
@@ -88,7 +111,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
         private fun pending(
             context: Context, action: String, index: Int, notifId: Int,
-            address: String, msgId: Long, threadId: Long, subId: Int, mutable: Boolean
+            address: String, msgId: Long, threadId: Long, subId: Int, mutable: Boolean,
+            code: String? = null
         ): PendingIntent {
             val intent = Intent(context, NotificationActionReceiver::class.java).apply {
                 this.action = action
@@ -97,6 +121,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 putExtra(EX_MSG, msgId)
                 putExtra(EX_THREAD, threadId)
                 putExtra(EX_SUB, subId)
+                if (code != null) putExtra(EX_CODE, code)
             }
             val mut = if (mutable) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
@@ -104,7 +129,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_IMMUTABLE
             }
             return PendingIntent.getBroadcast(
-                context, notifId * 4 + index, intent,
+                context, notifId * 8 + index, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or mut
             )
         }
@@ -117,7 +142,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
             msgId: Long,
             threadId: Long,
             subId: Int,
-            s: NotifStrings
+            s: NotifStrings,
+            otpCode: String? = null
         ) {
             val remoteInput = RemoteInput.Builder(KEY_REPLY).setLabel(s.replyHint).build()
             val reply = NotificationCompat.Action.Builder(
@@ -144,12 +170,51 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_DELETE)
                 .setShowsUserInterface(false)
                 .build()
-            builder.addAction(reply).addAction(read).addAction(delete)
+            if (otpCode.isNullOrEmpty()) {
+                builder.addAction(reply).addAction(read).addAction(delete)
+                return
+            }
+            // Android shows at most 3 action buttons, so a one-time-code
+            // message gets Copy code · Mark as read · Delete (codes usually
+            // come from short codes that cannot receive a reply anyway).
+            val copy = NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_edit, s.copyCode,
+                pending(context, ACTION_COPY_CODE, 4, notifId, address, msgId, threadId, subId,
+                    false, otpCode)
+            )
+                .setShowsUserInterface(false)
+                .build()
+            builder.addAction(copy).addAction(read).addAction(delete)
+        }
+
+        /** Copies [code] to the clipboard (marked sensitive) and confirms with a toast. */
+        fun copyCode(context: Context, code: String, s: NotifStrings) {
+            try {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    ?: return
+                val clip = ClipData.newPlainText("OTP", code)
+                if (Build.VERSION.SDK_INT >= 24) {
+                    clip.description.extras = PersistableBundle().apply {
+                        // Hides the code in the Android 13+ clipboard preview.
+                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                    }
+                }
+                cm.setPrimaryClip(clip)
+                Toast.makeText(context, "${s.codeCopied} · $code", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                android.util.Log.w(SmsStore.TAG, "copy code failed: ${e.javaClass.simpleName}")
+            }
         }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action == ACTION_COPY_CODE) {
+            // Main thread, no goAsync: clipboard + toast are instant.
+            val code = intent.getStringExtra(EX_CODE) ?: return
+            copyCode(context.applicationContext, code, NotifStrings.forContext(context))
+            return
+        }
         if (action != ACTION_REPLY && action != ACTION_READ && action != ACTION_DELETE) return
         val app = context.applicationContext
         val notifId = intent.getIntExtra(EX_NOTIF, 0)

@@ -29,6 +29,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   /// Notification tap waiting for the app lock / first load.
   Map<String, Object?>? _pendingOpen;
   Timer? _debounce;
+
   /// Search keystrokes are debounced (150 ms) so typing does not rebuild
   /// and re-filter the whole thread list on every character.
   Timer? _searchTimer;
@@ -654,46 +655,52 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             child: EdgeFade(
               top: topPad,
               bottom: bottomPad,
-              child: CustomScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  SliverToBoxAdapter(child: SizedBox(height: topPad + 6)),
-                  if (pinned.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: RepaintBoundary(child: _pinnedRow(pinned, dark)),
-                    ),
-                  if (_loadedOnce && rows.isEmpty && pinned.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: bottomPad),
-                        child: emptyState(
-                            Icons.chat_bubble_outline_rounded,
-                            query.trim().isEmpty ? t.noMessages : t.noResults,
-                            dark),
+              child: NotificationListener<ScrollStartNotification>(
+                onNotification: (n) {
+                  if (n.dragDetails != null) SwipeActionRow.closeAll();
+                  return false;
+                },
+                child: CustomScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    SliverToBoxAdapter(child: SizedBox(height: topPad + 6)),
+                    if (pinned.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: RepaintBoundary(child: _pinnedRow(pinned, dark)),
+                      ),
+                    if (_loadedOnce && rows.isEmpty && pinned.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: bottomPad),
+                          child: emptyState(
+                              Icons.chat_bubble_outline_rounded,
+                              query.trim().isEmpty ? t.noMessages : t.noResults,
+                              dark),
+                        ),
+                      ),
+                    SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, i) {
+                          final th = rows[i];
+                          return KeyedSubtree(
+                            key: ValueKey(th.id),
+                            child: _tile(th, dark,
+                                showPin: pinned.isEmpty && th.pinned),
+                          );
+                        },
+                        childCount: rows.length,
+                        findChildIndexCallback: (key) {
+                          if (key is! ValueKey<String>) return null;
+                          final i = rows.indexWhere((th) => th.id == key.value);
+                          return i < 0 ? null : i;
+                        },
                       ),
                     ),
-                  SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, i) {
-                        final th = rows[i];
-                        return KeyedSubtree(
-                          key: ValueKey(th.id),
-                          child: _tile(th, dark,
-                              showPin: pinned.isEmpty && th.pinned),
-                        );
-                      },
-                      childCount: rows.length,
-                      findChildIndexCallback: (key) {
-                        if (key is! ValueKey<String>) return null;
-                        final i = rows.indexWhere((th) => th.id == key.value);
-                        return i < 0 ? null : i;
-                      },
-                    ),
-                  ),
-                  SliverToBoxAdapter(child: SizedBox(height: bottomPad + 18)),
-                ],
+                    SliverToBoxAdapter(child: SizedBox(height: bottomPad + 18)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -948,108 +955,144 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ? formatSmsDate(th.last.date, s.t, dateFormat: s.dateFormat)
             : th.last.time);
     final radius = BorderRadius.circular(s.cardRadius.clamp(0.0, 32.0));
+    final draft = drafts.of(th.address);
+    final draftColor = dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
     return RepaintBoundary(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: Skin.cardFill(dark),
-            borderRadius: radius,
-            border: Skin.cardBorder(dark),
-            boxShadow: Skin.cardShadow(dark),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
+        child: SwipeActionRow(
+          key: ValueKey('swipe-${th.id}'),
+          borderRadius: radius,
+          leading: _leadingActions(th),
+          trailing: _trailingActions(th),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Skin.cardFill(dark),
               borderRadius: radius,
-              onTap: () => _open(th),
-              onLongPress: () => _threadMenu(th),
-              child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(2, 11, 12, 11),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      child: unread
-                          ? Center(
-                              child: Container(
-                                width: 10,
-                                height: 10,
-                                decoration: BoxDecoration(
-                                    color: Skin.neon ? Skin.neonCyan : s.accent,
-                                    shape: BoxShape.circle),
-                              ),
-                            )
-                          : null,
-                    ),
-                    Avatar(
-                        initials: th.initials,
-                        colors: th.avatarColors,
-                        size: 48,
-                        person: th.name.isEmpty),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(th.displayName,
-                                    textDirection: nameDirOf(th.displayName),
-                                    textAlign: layoutStart(context),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        color: fg,
-                                        fontSize: 16.5,
-                                        fontWeight: FontWeight.w800)),
-                              ),
-                              if (showPin)
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                      start: 4),
-                                  child: Icon(Icons.push_pin_rounded,
-                                      size: 14, color: grey),
+              border: Skin.cardBorder(dark),
+              boxShadow: Skin.cardShadow(dark),
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: () => _open(th),
+                onLongPress: () => _threadMenu(th),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(2, 11, 12, 11),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 18,
+                        child: unread
+                            ? Center(
+                                child: Container(
+                                  width: 10,
+                                  height: 10,
+                                  decoration: BoxDecoration(
+                                      color:
+                                          Skin.neon ? Skin.neonCyan : s.accent,
+                                      shape: BoxShape.circle),
                                 ),
-                              if (th.muted)
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                      start: 4),
-                                  child: Icon(Icons.notifications_off_rounded,
-                                      size: 14, color: grey),
-                                ),
-                              const SizedBox(width: 6),
-                              Text(time,
-                                  style: TextStyle(
-                                      color: grey,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w500)),
-                              Icon(Icons.chevron_right_rounded,
-                                  size: 20, color: grey.withValues(alpha: 0.7)),
-                            ],
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            preview,
-                            textDirection: textDirOf(preview),
-                            textAlign: layoutStart(context),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color:
-                                    unread ? fg.withValues(alpha: 0.82) : grey,
-                                fontSize: 14.5,
-                                height: 1.35,
-                                fontWeight:
-                                    unread ? FontWeight.w600 : FontWeight.w400),
-                          ),
-                        ],
+                              )
+                            : null,
                       ),
-                    ),
-                  ],
+                      Avatar(
+                          initials: th.initials,
+                          colors: th.avatarColors,
+                          size: 48,
+                          person: th.name.isEmpty),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(th.displayName,
+                                      textDirection: nameDirOf(th.displayName),
+                                      textAlign: layoutStart(context),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          color: fg,
+                                          fontSize: 16.5,
+                                          fontWeight: FontWeight.w800)),
+                                ),
+                                if (showPin)
+                                  Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                        start: 4),
+                                    child: Icon(Icons.push_pin_rounded,
+                                        size: 14, color: grey),
+                                  ),
+                                if (th.muted)
+                                  Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                        start: 4),
+                                    child: Icon(Icons.notifications_off_rounded,
+                                        size: 14, color: grey),
+                                  ),
+                                const SizedBox(width: 6),
+                                Text(time,
+                                    style: TextStyle(
+                                        color: grey,
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500)),
+                                Icon(Icons.chevron_right_rounded,
+                                    size: 20,
+                                    color: grey.withValues(alpha: 0.7)),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            if (draft != null)
+                              Text.rich(
+                                TextSpan(children: [
+                                  TextSpan(
+                                      text: '${s.t.draft}: ',
+                                      style: TextStyle(
+                                          color: draftColor,
+                                          fontWeight: FontWeight.w700)),
+                                  TextSpan(
+                                      text: DraftStore.preview(draft.text)),
+                                ]),
+                                // Starts with the localized "Draft:" label,
+                              // so it follows the UI direction.
+                              textDirection: Directionality.of(context),
+                                textAlign: layoutStart(context),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: grey,
+                                    fontSize: 14.5,
+                                    height: 1.35,
+                                    fontWeight: FontWeight.w400),
+                              )
+                            else
+                              Text(
+                                preview,
+                                textDirection: textDirOf(preview),
+                                textAlign: layoutStart(context),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: unread
+                                        ? fg.withValues(alpha: 0.82)
+                                        : grey,
+                                    fontSize: 14.5,
+                                    height: 1.35,
+                                    fontWeight: unread
+                                        ? FontWeight.w600
+                                        : FontWeight.w400),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1057,5 +1100,80 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  // ---- Swipe actions (iOS-style) ----
+
+  List<SwipeAction> _leadingActions(SmsThread th) {
+    final t = s.t;
+    return [
+      SwipeAction(
+        icon: th.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
+        label: th.pinned ? t.unpin : t.pin,
+        color: const Color(0xFFFF9F0A),
+        onTap: () {
+          s.togglePinned(th.address);
+          setState(() => th.pinned = !th.pinned);
+        },
+      ),
+      SwipeAction(
+        icon: th.unread > 0
+            ? Icons.mark_chat_read_rounded
+            : Icons.mark_chat_unread_rounded,
+        label: th.unread > 0 ? t.markRead : t.markUnread,
+        color: s.accent,
+        onTap: () => _toggleRead(th),
+      ),
+    ];
+  }
+
+  List<SwipeAction> _trailingActions(SmsThread th) {
+    final t = s.t;
+    return [
+      SwipeAction(
+        icon: th.archived ? Icons.unarchive_rounded : Icons.archive_rounded,
+        label: th.archived ? t.unarchive : t.archive,
+        color: const Color(0xFF8E5CF7),
+        onTap: () {
+          s.toggleArchived(th.address);
+          setState(() => th.archived = !th.archived);
+        },
+      ),
+      SwipeAction(
+        icon: Icons.delete_rounded,
+        label: t.delete,
+        color: const Color(0xFFFF3B30),
+        closeFirst: false,
+        onTap: () => _confirmDelete(th),
+      ),
+    ];
+  }
+
+  Future<void> _toggleRead(SmsThread th) async {
+    if (th.unread > 0) {
+      SmsBridge.markRead(th.threadId, address: th.address);
+      _locallyRead[th.address] = DateTime.now().millisecondsSinceEpoch;
+      setState(() => th.unread = 0);
+    } else {
+      _locallyRead.remove(th.address);
+      setState(() => th.unread = 1);
+      await SmsBridge.markUnread(th.threadId);
+    }
+  }
+
+  Future<void> _confirmDelete(SmsThread th) async {
+    final t = s.t;
+    final ok = await showGlassConfirm(context, s,
+        title: t.deleteConversationTitle, body: t.deleteConversationBody);
+    SwipeActionRow.closeAll();
+    if (!ok || !mounted) return;
+    final all = await _allMessages(th);
+    for (final m in all) {
+      store.moveToTrash(th, m);
+    }
+    drafts.clear(th.address);
+    if (!mounted) return;
+    setState(() => threads.remove(th));
+    _toast(context, t.deletedToTrash);
   }
 }

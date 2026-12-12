@@ -155,8 +155,8 @@
 
         <!-- Incoming MMS (WAP push). Only the default SMS app receives
              WAP_PUSH_DELIVER; BROADCAST_WAP_PUSH ensures only the system
-             can send it to us. Incoming MMS download is not implemented
-             yet (see MmsReceiver.kt). -->
+             can send it to us. The message itself is downloaded by
+             MmsDownloader.kt through Android's MMS service. -->
         <receiver
             android:name=".MmsReceiver"
             android:exported="true"
@@ -164,6 +164,17 @@
             <intent-filter>
                 <action android:name="android.provider.Telephony.WAP_PUSH_DELIVER" />
                 <data android:mimeType="application/vnd.wap.mms-message" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Incoming MMS download results + retry alarms (own explicit
+             PendingIntents only, see MmsDownloader.kt). -->
+        <receiver
+            android:name=".MmsDownloadReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.saeedbz.neonmessage.MMS_DOWNLOADED" />
+                <action android:name="com.saeedbz.neonmessage.MMS_DOWNLOAD_RETRY" />
             </intent-filter>
         </receiver>
 
@@ -215,7 +226,8 @@
         </receiver>
 
         <!-- Incoming-SMS notification actions (Reply / Mark as read /
-             Delete). Only our own explicit PendingIntents reach it. -->
+             Delete / Copy code). Only our own explicit PendingIntents
+             reach it. -->
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />

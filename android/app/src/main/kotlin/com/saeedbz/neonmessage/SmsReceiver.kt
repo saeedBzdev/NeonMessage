@@ -63,7 +63,8 @@ class SmsReceiver : BroadcastReceiver() {
                     }
                     SmsNotifier.notifyIncoming(
                         app, sender, body, msgId, threadId, subId,
-                        withActions = true, timestamp = timestamp
+                        withActions = true, timestamp = timestamp,
+                        otpCode = try { OtpExtractor.extract(body) } catch (e: Exception) { null }
                     )
                 }
                 // Retry anything an earlier delivery could not write.

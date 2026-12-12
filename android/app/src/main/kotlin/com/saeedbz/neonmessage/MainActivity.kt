@@ -76,6 +76,9 @@ class MainActivity : FlutterActivity() {
     private var pendingPhotoFile: File? = null
 
     private var pendingOpen: Map<String, Any?>? = null
+    private var pendingBackupResult: MethodChannel.Result? = null
+    private var audioPlayer: android.media.MediaPlayer? = null
+    private var audioPartId: Long = -1L
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,6 +164,7 @@ class MainActivity : FlutterActivity() {
         smsObserver = null
         smsChannelRef = null
         MmsSender.listener = null
+        stopAudio()
         super.onDestroy()
     }
 
@@ -282,6 +286,35 @@ class MainActivity : FlutterActivity() {
                     }, 500)
                 }
             }
+        }
+        if (requestCode == REQUEST_CODE_BACKUP_EXPORT || requestCode == REQUEST_CODE_BACKUP_IMPORT) {
+            val result = pendingBackupResult
+            pendingBackupResult = null
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (result == null) return
+            if (uri == null) { result.success(mapOf("ok" to false, "error" to "cancelled")); return }
+            val app = applicationContext
+            val export = requestCode == REQUEST_CODE_BACKUP_EXPORT
+            Thread {
+                val progress: (String, Int, Int) -> Unit = { phase, done, total ->
+                    runOnUiThread {
+                        try {
+                            smsChannelRef?.invokeMethod("backupProgress",
+                                mapOf("phase" to phase, "done" to done, "total" to total))
+                        } catch (e: Exception) {}
+                    }
+                }
+                val r = try {
+                    if (export) BackupManager.export(app, uri, appVersion().first, progress)
+                    else BackupManager.import(app, uri, progress)
+                } catch (e: Exception) {
+                    BackupManager.Result(false, error = "exception")
+                }
+                runOnUiThread {
+                    result.success(mapOf("ok" to r.ok, "sms" to r.sms, "mms" to r.mms,
+                        "skipped" to r.skipped, "error" to r.error))
+                }
+            }.start()
         }
         if (requestCode == REQUEST_CODE_PICK_ATTACHMENT) {
             val result = pendingAttachResult
@@ -484,15 +517,29 @@ class MainActivity : FlutterActivity() {
             contentResolver.query(
                 Telephony.Mms.CONTENT_URI,
                 arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX,
-                    Telephony.Mms.SUBJECT, Telephony.Mms.MESSAGE_TYPE),
+                    Telephony.Mms.SUBJECT, Telephony.Mms.MESSAGE_TYPE,
+                    Telephony.Mms.MESSAGE_SIZE),
                 "${Telephony.Mms.THREAD_ID} = ?", arrayOf(threadId.toString()),
                 "${Telephony.Mms.DATE} DESC LIMIT $MAX_MMS"
             )?.use { c ->
                 while (c.moveToNext()) {
                     val mType = c.getInt(4)
-                    if (mType != 128 && mType != 132) continue // send-req / retrieve-conf
                     val id = c.getLong(0)
                     val box = c.getInt(2)
+                    if (mType == MmsDownloader.M_TYPE_NOTIFICATION) {
+                        // Incoming MMS not downloaded yet: "Tap to download".
+                        out.add(mapOf(
+                            "id" to id, "mmsId" to id, "isMms" to true, "body" to "",
+                            "date" to c.getLong(1) * 1000L, "mine" to false, "status" to "sent",
+                            "subject" to (c.getString(3) ?: ""), "attachKind" to "",
+                            "partId" to -1L, "attachName" to "",
+                            "mmsState" to MmsDownloader.state(this, id),
+                            "mmsSize" to c.getLong(5)
+                        ))
+                        continue
+                    }
+                    if (mType != 128 && mType != 132) continue // send-req / retrieve-conf
+                    val images = ArrayList<Long>()
                     var text = ""
                     var kind = ""
                     var partId = -1L
@@ -512,6 +559,9 @@ class MainActivity : FlutterActivity() {
                                     text = if (text.isEmpty()) t else "$text\n$t"
                                 }
                                 ct == "application/smil" -> {}
+                                ct.startsWith("image/") && partId >= 0 && kind == "image" -> {
+                                    images.add(p.getLong(0)) // further pictures
+                                }
                                 partId < 0 && (ct.startsWith("image/") || ct.startsWith("audio/") ||
                                     ct.startsWith("video/")) -> {
                                     partId = p.getLong(0)
@@ -536,12 +586,156 @@ class MainActivity : FlutterActivity() {
                         "body" to text, "date" to c.getLong(1) * 1000L,
                         "mine" to (box != Telephony.Mms.MESSAGE_BOX_INBOX),
                         "status" to status, "subject" to (c.getString(3) ?: ""),
-                        "attachKind" to kind, "partId" to partId, "attachName" to attachName
+                        "attachKind" to kind, "partId" to partId, "attachName" to attachName,
+                        "moreImages" to images
                     ))
                 }
             }
         } catch (e: Exception) {}
         return out
+    }
+
+    // ------------------------------------------------------------------
+    // 1.3.5: app info, drafts, mark unread, audio parts, backup pickers
+    // ------------------------------------------------------------------
+
+    /** (versionName, versionCode) of the running APK. */
+    private fun appVersion(): Pair<String, Long> = try {
+        val pi = packageManager.getPackageInfo(packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode
+        else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        (pi.versionName ?: "") to code
+    } catch (e: Exception) { "" to 0L }
+
+    private fun startBackupPicker(export: Boolean, result: MethodChannel.Result) {
+        if (pendingBackupResult != null) {
+            result.success(mapOf("ok" to false, "error" to "busy")); return
+        }
+        pendingBackupResult = result
+        val intent = if (export) {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                .format(java.util.Date())
+            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_TITLE, "NeonMessage-backup-$stamp.zip")
+            }
+        } else {
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip",
+                    "application/x-zip-compressed", "application/octet-stream"))
+            }
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent,
+                if (export) REQUEST_CODE_BACKUP_EXPORT else REQUEST_CODE_BACKUP_IMPORT)
+        } catch (e: Exception) {
+            pendingBackupResult = null
+            result.success(mapOf("ok" to false, "error" to "no_picker"))
+        }
+    }
+
+    /**
+     * Mirrors the composer draft into the system SMS provider (Sms.Draft,
+     * type 3) so other SMS apps and backups see it. Best effort: the Dart
+     * side keeps its own copy. Empty [text] removes it.
+     */
+    private fun saveProviderDraft(threadId: Long, address: String?, text: String?): Boolean {
+        if (address.isNullOrBlank()) return false
+        return try {
+            val cr = contentResolver
+            val where = if (threadId > 0) "${Telephony.Sms.THREAD_ID} = ?" else "${Telephony.Sms.ADDRESS} = ?"
+            val arg = if (threadId > 0) threadId.toString() else address
+            cr.delete(Telephony.Sms.Draft.CONTENT_URI, where, arrayOf(arg))
+            if (text.isNullOrBlank()) return true
+            val v = ContentValues().apply {
+                put(Telephony.Sms.ADDRESS, address)
+                put(Telephony.Sms.BODY, text)
+                put(Telephony.Sms.DATE, System.currentTimeMillis())
+                put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_DRAFT)
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+                if (threadId > 0) put(Telephony.Sms.THREAD_ID, threadId)
+            }
+            (cr.insert(Telephony.Sms.Draft.CONTENT_URI, v)?.lastPathSegment?.toLongOrNull() ?: -1L) > 0
+        } catch (e: Exception) {
+            android.util.Log.w(SmsStore.TAG, "draft mirror failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Marks the newest received message of a thread unread. */
+    private fun markUnread(threadId: Long): Boolean {
+        if (threadId <= 0) return false
+        return try {
+            var smsId = -1L; var smsDate = 0L
+            contentResolver.query(Telephony.Sms.Inbox.CONTENT_URI,
+                arrayOf(Telephony.Sms._ID, Telephony.Sms.DATE),
+                "${Telephony.Sms.THREAD_ID} = ?", arrayOf(threadId.toString()),
+                "${Telephony.Sms.DATE} DESC LIMIT 1")?.use {
+                if (it.moveToFirst()) { smsId = it.getLong(0); smsDate = it.getLong(1) }
+            }
+            var mmsId = -1L; var mmsDate = 0L
+            try {
+                contentResolver.query(Telephony.Mms.Inbox.CONTENT_URI,
+                    arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE),
+                    "${Telephony.Mms.THREAD_ID} = ?", arrayOf(threadId.toString()),
+                    "${Telephony.Mms.DATE} DESC LIMIT 1")?.use {
+                    if (it.moveToFirst()) { mmsId = it.getLong(0); mmsDate = it.getLong(1) * 1000L }
+                }
+            } catch (e: Exception) {}
+            if (mmsId > 0 && mmsDate > smsDate) {
+                contentResolver.update(Uri.parse("content://mms/$mmsId"),
+                    ContentValues().apply { put(Telephony.Mms.READ, 0) }, null, null) > 0
+            } else if (smsId > 0) {
+                contentResolver.update(Uri.parse("content://sms/$smsId"),
+                    ContentValues().apply { put(Telephony.Sms.READ, 0) }, null, null) > 0
+            } else false
+        } catch (e: Exception) {
+            android.util.Log.w(SmsStore.TAG, "markUnread failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Plays (or stops, when already playing) an MMS audio part. */
+    private fun toggleAudioPart(partId: Long): Boolean {
+        val playing = audioPlayer
+        if (playing != null) {
+            val same = audioPartId == partId
+            stopAudio()
+            if (same) return false
+        }
+        if (partId <= 0) return false
+        return try {
+            val mp = android.media.MediaPlayer()
+            mp.setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            mp.setDataSource(this, Uri.parse("content://mms/part/$partId"))
+            mp.setOnCompletionListener {
+                val id = audioPartId
+                stopAudio()
+                try { smsChannelRef?.invokeMethod("audioDone", mapOf("partId" to id)) } catch (e: Exception) {}
+            }
+            mp.prepare()
+            mp.start()
+            audioPlayer = mp
+            audioPartId = partId
+            true
+        } catch (e: Exception) {
+            stopAudio()
+            false
+        }
+    }
+
+    private fun stopAudio() {
+        try { audioPlayer?.stop() } catch (e: Exception) {}
+        try { audioPlayer?.release() } catch (e: Exception) {}
+        audioPlayer = null
+        audioPartId = -1L
     }
 
     private fun getMmsPart(partId: Long): ByteArray? {
@@ -652,6 +846,17 @@ class MainActivity : FlutterActivity() {
                     unreadByThread[t] = (unreadByThread[t] ?: 0) + 1
                 }
             }
+            try {
+                contentResolver.query(
+                    Telephony.Mms.Inbox.CONTENT_URI, arrayOf(Telephony.Mms.THREAD_ID),
+                    "${Telephony.Mms.READ} = 0", null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val t = c.getLong(0)
+                        unreadByThread[t] = (unreadByThread[t] ?: 0) + 1
+                    }
+                }
+            } catch (e: Exception) {}
             val names = contactNames()
             val out = ArrayList<Map<String, Any?>>()
             contentResolver.query(
@@ -746,7 +951,8 @@ class MainActivity : FlutterActivity() {
                     Telephony.Sms.BODY, Telephony.Sms.DATE,
                     Telephony.Sms.READ, Telephony.Sms.TYPE
                 ),
-                null, null, "${Telephony.Sms.DATE} DESC"
+                "${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}", null,
+                "${Telephony.Sms.DATE} DESC"
             )?.use { c ->
                 val tI = c.getColumnIndex(Telephony.Sms.THREAD_ID)
                 val aI = c.getColumnIndex(Telephony.Sms.ADDRESS)
@@ -827,10 +1033,11 @@ class MainActivity : FlutterActivity() {
     private fun getProviderMessages(threadId: Long, address: String?): List<Map<String, Any?>> {
         if (!hasPermission(Manifest.permission.READ_SMS)) return emptyList()
         return try {
+            val noDraft = " AND ${Telephony.Sms.TYPE} != ${Telephony.Sms.MESSAGE_TYPE_DRAFT}"
             val (sel, args) = if (threadId > 0) {
-                "${Telephony.Sms.THREAD_ID} = ?" to arrayOf(threadId.toString())
+                "${Telephony.Sms.THREAD_ID} = ?$noDraft" to arrayOf(threadId.toString())
             } else if (!address.isNullOrBlank()) {
-                "${Telephony.Sms.ADDRESS} = ?" to arrayOf(address)
+                "${Telephony.Sms.ADDRESS} = ?$noDraft" to arrayOf(address)
             } else return emptyList()
             val out = ArrayList<Map<String, Any?>>()
             contentResolver.query(
@@ -904,6 +1111,14 @@ class MainActivity : FlutterActivity() {
                 "${Telephony.Sms.THREAD_ID} = ? AND ${Telephony.Sms.READ} = 0",
                 arrayOf(threadId.toString())
             )
+            try {
+                contentResolver.update(
+                    Telephony.Mms.CONTENT_URI,
+                    ContentValues().apply { put(Telephony.Mms.READ, 1); put(Telephony.Mms.SEEN, 1) },
+                    "${Telephony.Mms.THREAD_ID} = ? AND ${Telephony.Mms.READ} = 0",
+                    arrayOf(threadId.toString())
+                )
+            } catch (e: Exception) {}
             true
         } catch (e: Exception) {
             android.util.Log.w(SmsStore.TAG, "markRead failed: ${e.javaClass.simpleName}")
@@ -1468,6 +1683,26 @@ class MainActivity : FlutterActivity() {
                     "getMmsPart" -> runAsync(result) {
                         getMmsPart((call.argument<Number>("partId") ?: -1).toLong())
                     }
+                    "downloadMms" -> runAsync(result) {
+                        MmsDownloader.start(applicationContext,
+                            (call.argument<Number>("id") ?: -1).toLong(), auto = false)
+                    }
+                    "markUnread" -> runAsync(result) {
+                        markUnread((call.argument<Number>("threadId") ?: -1).toLong())
+                    }
+                    "saveDraft" -> runAsync(result) {
+                        saveProviderDraft((call.argument<Number>("threadId") ?: -1).toLong(),
+                            call.argument<String>("address"), call.argument<String>("text"))
+                    }
+                    "toggleAudio" -> result.success(
+                        toggleAudioPart((call.argument<Number>("partId") ?: -1).toLong()))
+                    "stopAudio" -> { stopAudio(); result.success(true) }
+                    "appInfo" -> {
+                        val (name, code) = appVersion()
+                        result.success(mapOf("versionName" to name, "versionCode" to code))
+                    }
+                    "exportBackup" -> startBackupPicker(true, result)
+                    "importBackup" -> startBackupPicker(false, result)
                     "deleteMms" -> runAsync(result) {
                         deleteMms((call.argument<Number>("id") ?: -1).toLong())
                     }
@@ -1558,6 +1793,8 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_CODE_PICK_WALLPAPER = 2604
         private const val REQUEST_CODE_PICK_ATTACHMENT = 2605
         private const val REQUEST_CODE_TAKE_PHOTO = 2606
+        private const val REQUEST_CODE_BACKUP_EXPORT = 2607
+        private const val REQUEST_CODE_BACKUP_IMPORT = 2608
         private const val MAX_ATTACHMENT_BYTES = 20L * 1024 * 1024
         private const val MAX_MMS = 300
 

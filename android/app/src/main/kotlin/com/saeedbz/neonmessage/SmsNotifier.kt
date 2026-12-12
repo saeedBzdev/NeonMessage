@@ -112,7 +112,8 @@ internal object SmsNotifier {
         threadId: Long = -1L,
         subId: Int = -1,
         withActions: Boolean = false,
-        timestamp: Long = System.currentTimeMillis()
+        timestamp: Long = System.currentTimeMillis(),
+        otpCode: String? = null
     ) {
         try {
             val prefs =
@@ -146,7 +147,10 @@ internal object SmsNotifier {
             if (withActions || msgId > 0) {
                 NotificationActionReceiver.addActions(
                     context, builder, idFor(title), title, msgId, threadId, subId,
-                    NotifStrings.forContext(context)
+                    NotifStrings.forContext(context),
+                    // No code on a redacted lock screen mode: the button would
+                    // reveal it without unlocking the content.
+                    otpCode = if (lockScreenMode == 0) otpCode else null
                 )
             }
 

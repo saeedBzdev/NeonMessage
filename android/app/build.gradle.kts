@@ -22,6 +22,11 @@ android {
         versionName = flutter.versionName
     }
 
+    testOptions {
+        // JVM unit tests (src/test) for the pure parsers / codecs.
+        unitTests.isReturnDefaultValues = true
+    }
+
     buildTypes {
         release {
             // Demo signing with the debug key so `flutter build apk --release`
@@ -34,4 +39,10 @@ android {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    // Real org.json on the JVM (android.jar only has stubs).
+    testImplementation("org.json:json:20250517")
 }

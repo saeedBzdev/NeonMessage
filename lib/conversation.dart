@@ -85,6 +85,10 @@ class _ConversationPageState extends State<ConversationPage> {
   StreamSubscription<({String token, bool ok})>? _mmsSub;
   final _mmsTokens = <String, SmsMessage>{};
   Timer? _debounce;
+  Timer? _draftTimer;
+  StreamSubscription<int>? _audioSub;
+  int _playingPart = -1;
+  final _downloading = <int>{};
 
   AppSettings get s => widget.settings;
 
@@ -98,7 +102,21 @@ class _ConversationPageState extends State<ConversationPage> {
     super.initState();
     widget.thread.unread = 0;
     selectedSimId = s.defaultSimId;
-    if (widget.initialText.isNotEmpty) controller.text = widget.initialText;
+    if (widget.initialText.isNotEmpty) {
+      controller.text = widget.initialText;
+    } else {
+      // Unsent text from last time (iOS-style draft).
+      final draft = drafts.textOf(widget.thread.address);
+      if (draft.isNotEmpty) {
+        controller.value = TextEditingValue(
+            text: draft,
+            selection: TextSelection.collapsed(offset: draft.length));
+      }
+    }
+    controller.addListener(_onComposerChanged);
+    _audioSub = SmsBridge.audioDone.stream.listen((id) {
+      if (mounted && id == _playingPart) setState(() => _playingPart = -1);
+    });
     focus.addListener(() {
       if (focus.hasFocus && panelOpen) setState(() => panelOpen = false);
     });
@@ -125,8 +143,44 @@ class _ConversationPageState extends State<ConversationPage> {
     });
   }
 
+  /// Saves the composer text as this conversation's draft (debounced).
+  void _onComposerChanged() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 500), _saveDraft);
+  }
+
+  void _saveDraft({bool mirror = false}) {
+    final address = widget.thread.address;
+    if (address.isEmpty) return;
+    final text = controller.text;
+    final changed = drafts.save(address, text);
+    // The provider copy is written once, when leaving the chat (it moves
+    // the conversation in other apps' lists, so not on every keystroke).
+    if (mirror && (changed || text.trim().isEmpty || drafts.of(address) != null)) {
+      SmsBridge.saveDraft(widget.thread.threadId, address,
+          text.trim().isEmpty ? '' : text);
+    }
+  }
+
+  // ignore: invalid_use_of_protected_member
+  void _rebuild(VoidCallback f) => setState(f);
+
+  void _clearDraft() {
+    _draftTimer?.cancel();
+    final address = widget.thread.address;
+    if (address.isEmpty) return;
+    if (drafts.clear(address)) {
+      SmsBridge.saveDraft(widget.thread.threadId, address, '');
+    }
+  }
+
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    _saveDraft(mirror: true);
+    controller.removeListener(_onComposerChanged);
+    _audioSub?.cancel();
+    if (_playingPart > 0) SmsBridge.stopAudio();
     _changesSub?.cancel();
     _mmsSub?.cancel();
     _debounce?.cancel();
@@ -259,6 +313,7 @@ class _ConversationPageState extends State<ConversationPage> {
         controller.clear();
         scheduleAt = null;
       });
+      _clearDraft();
       _toast(
           context,
           exactAlarm
@@ -281,6 +336,7 @@ class _ConversationPageState extends State<ConversationPage> {
         attachName: att?.name ?? '',
         localPath: att?.path ?? '',
         status: DeliveryStatus.sending);
+    _clearDraft();
     setState(() {
       widget.thread.messages.add(message);
       widget.thread.lastDate = message.date;
@@ -1653,7 +1709,18 @@ class _ConversationPageState extends State<ConversationPage> {
   void _messageMenu(SmsMessage m) {
     final t = s.t;
     final thread = widget.thread;
+    final code = m.mine ? null : extractOtp(m.text);
     showGlassMenu(context, s, items: [
+      if (code != null)
+        GlassMenuItem(
+          icon: Icons.password_rounded,
+          label: '${t.copyCode} · $code',
+          onTap: () async {
+            await Clipboard.setData(ClipboardData(text: code));
+            HapticFeedback.selectionClick();
+            if (mounted) _toast(context, t.otpCopied);
+          },
+        ),
       GlassMenuItem(
         icon: Icons.copy_rounded,
         label: t.copy,
@@ -1839,6 +1906,9 @@ class _ConversationPageState extends State<ConversationPage> {
         color = textColor ?? (m.mine ? Colors.white : fg);
     }
     final filledMine = m.mine && s.bubbleStyle != 2;
+    if (m.needsDownload) {
+      return _downloadBubble(m, deco, color, t, tight: tight);
+    }
     final meta = '${m.isMms ? t.mmsLabel : t.smsLabel} · ${m.time}';
     final failed = m.mine && m.status == DeliveryStatus.failed;
     return Padding(
@@ -1870,11 +1940,21 @@ class _ConversationPageState extends State<ConversationPage> {
                               fontSize: 15,
                               fontWeight: FontWeight.w800)),
                     ),
-                  if (m.attachKind == 'image')
+                  if (m.attachKind == 'image') ...[
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child:
                           _MmsImage(partId: m.partId, localPath: m.localPath),
+                    ),
+                    for (final extra in m.moreImages)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: _MmsImage(partId: extra, localPath: ''),
+                      ),
+                  ] else if (m.attachKind == 'audio' && m.partId > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _audioChip(m, color, t),
                     )
                   else if (m.attachKind.isNotEmpty)
                     Padding(
@@ -1947,6 +2027,176 @@ class _ConversationPageState extends State<ConversationPage> {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+extension _MmsBubbles on _ConversationPageState {
+  String _kb(int bytes) =>
+      bytes <= 0 ? '' : '${(bytes / 1024).ceil()} KB';
+
+  /// Incoming MMS that is not downloaded yet: tap to download / retry.
+  Widget _downloadBubble(SmsMessage m, BoxDecoration deco, Color color,
+      Strings t, {required bool tight}) {
+    final busy = m.mmsState == 'downloading' || _downloading.contains(m.mmsId);
+    final failed = !busy && m.mmsState == 'failed';
+    final expired = m.mmsState == 'expired';
+    final label = expired
+        ? t.mmsExpired
+        : busy
+            ? t.mmsDownloading
+            : failed
+                ? t.mmsDownloadFailed
+                : t.mmsTapToDownload;
+    final size = _kb(m.mmsSize);
+    final title = m.subject.isNotEmpty ? m.subject : t.mmsMessage;
+    return Padding(
+      padding: EdgeInsets.only(top: tight ? 2 : 10),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Semantics(
+          button: !busy && !expired,
+          label: '$title. $label',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: busy || expired
+                ? null
+                : () async {
+                    HapticFeedback.selectionClick();
+                    _rebuild(() => _downloading.add(m.mmsId));
+                    final ok = await SmsBridge.downloadMms(m.mmsId);
+                    if (!mounted) return;
+                    if (!ok) {
+                      _rebuild(() => _downloading.remove(m.mmsId));
+                      _toast(context, t.mmsDownloadFailed);
+                    }
+                    // Success arrives through the provider observer.
+                    Timer(const Duration(seconds: 90), () {
+                      if (mounted) _rebuild(() => _downloading.remove(m.mmsId));
+                    });
+                  },
+            onLongPress: () => _messageMenu(m),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              constraints: const BoxConstraints(minHeight: 56, maxWidth: 280),
+              padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+              decoration: deco,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: color.withValues(alpha: 0.12),
+                      ),
+                      child: Center(
+                        child: busy
+                            ? SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2.2, color: color),
+                              )
+                            : Icon(
+                                expired
+                                    ? Icons.timer_off_outlined
+                                    : failed
+                                        ? Icons.refresh_rounded
+                                        : Icons.download_rounded,
+                                size: 20,
+                                color: failed
+                                    ? const Color(0xFFFF453A)
+                                    : color),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(size.isEmpty ? title : '$title · $size',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textDirection: textDirOf(title),
+                            style: TextStyle(
+                                color: color,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 2),
+                        Text('$label · ${m.time}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: color.withValues(alpha: 0.68),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Received/sent audio part: tap to play, tap again to stop.
+  Widget _audioChip(SmsMessage m, Color color, Strings t) {
+    final playing = _playingPart == m.partId;
+    return Semantics(
+      button: true,
+      label: m.attachName.isNotEmpty ? m.attachName : t.audio,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () async {
+          HapticFeedback.selectionClick();
+          final started = await SmsBridge.toggleAudio(m.partId);
+          if (!mounted) return;
+          _rebuild(() => _playingPart = started ? m.partId : -1);
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                transitionBuilder: (c, a) =>
+                    ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(a), child: FadeTransition(opacity: a, child: c)),
+                child: Icon(
+                    playing
+                        ? Icons.stop_circle_rounded
+                        : Icons.play_circle_fill_rounded,
+                    key: ValueKey(playing),
+                    color: color,
+                    size: 34),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                    m.attachName.isNotEmpty ? m.attachName : t.audio,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: color,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.graphic_eq_rounded,
+                  size: 18, color: color.withValues(alpha: playing ? 1 : 0.5)),
+            ],
           ),
         ),
       ),

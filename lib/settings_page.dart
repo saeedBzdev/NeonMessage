@@ -12,7 +12,7 @@ class SettingsPage extends StatefulWidget {
   final List<SmsContact> contacts;
 
   /// root | display | notifications | sending | messaging | security |
-  /// permissions | about
+  /// permissions | backup | about
   final String section;
   const SettingsPage(
       {super.key,
@@ -29,6 +29,16 @@ class _SettingsPageState extends State<SettingsPage>
   final permState = <String, bool>{};
   bool isDefaultSms = false;
   bool _permsLoaded = false; // avoids a "not default" flash on open
+
+  /// Running version, read from the APK at runtime ("1.3.5").
+  String _version = '';
+  int _versionCode = 0;
+
+  // Backup / restore progress (null = idle).
+  String? _backupPhase;
+  int _backupDone = 0;
+  int _backupTotal = 0;
+  StreamSubscription<({String phase, int done, int total})>? _backupSub;
 
   AppSettings get s => widget.settings;
 
@@ -48,11 +58,29 @@ class _SettingsPageState extends State<SettingsPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_tracksPerms) _refreshPerms();
+    if (widget.section == 'root' || widget.section == 'about') {
+      SmsBridge.appInfo().then((info) {
+        if (!mounted || info == null) return;
+        setState(() {
+          _version = '${info['versionName'] ?? ''}';
+          _versionCode = (info['versionCode'] as num?)?.toInt() ?? 0;
+        });
+      });
+    }
+    _backupSub = SmsBridge.backupProgress.stream.listen((p) {
+      if (!mounted || _backupPhase == null) return;
+      setState(() {
+        _backupPhase = p.phase;
+        _backupDone = p.done;
+        _backupTotal = p.total;
+      });
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _backupSub?.cancel();
     super.dispose();
   }
 
@@ -106,6 +134,7 @@ class _SettingsPageState extends State<SettingsPage>
       'security' => t.security,
       'permissions' => t.permissions,
       'about' => t.about,
+      'backup' => t.backup,
       _ => t.settings,
     };
   }
@@ -139,6 +168,7 @@ class _SettingsPageState extends State<SettingsPage>
           'security' => _security(dark, fg),
           'permissions' => _permissions(dark, fg),
           'about' => _about(dark, fg),
+          'backup' => _backup(dark, fg),
           _ => _root(dark, fg),
         };
         return ListView(
@@ -248,8 +278,14 @@ class _SettingsPageState extends State<SettingsPage>
         _navRow(Icons.verified_user_rounded, t.permissions, fg, dark,
             GlassPalette.teal, 'permissions'),
         _divider(dark),
+        _navRow(Icons.settings_backup_restore_rounded, t.backup, fg, dark,
+            GlassPalette.amber, 'backup'),
+      ]),
+      const SizedBox(height: 16),
+      _group(null, dark, [
         _navRow(Icons.info_rounded, t.about, fg, dark, GlassPalette.slate,
-            'about'),
+            'about',
+            value: _version.isEmpty ? null : _version),
       ]),
     ];
   }
@@ -1002,38 +1038,318 @@ class _SettingsPageState extends State<SettingsPage>
     ];
   }
 
+  // ---- About ----
+
+  static const _githubUrl = 'https://github.com/saeedBzdev';
+  static const _repoUrl = 'https://github.com/saeedBzdev/NeonMessage';
+  static const _telegramUrl = 'https://t.me/saeedbzdev';
+
+  Future<void> _openLink(String url) async {
+    HapticFeedback.selectionClick();
+    final ok = await SmsBridge.openUrl(url);
+    if (!ok) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (mounted) _toast(context, s.t.linkCopied);
+    }
+  }
+
+  Widget _linkRow(IconData icon, String label, String value, String url,
+      Color fg, bool dark, List<Color> colors) {
+    return Semantics(
+      link: true,
+      child: _row(icon, label, fg, dark,
+          colors: colors,
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+            _value(value, dark),
+            const SizedBox(width: 4),
+            Icon(Icons.open_in_new_rounded,
+                size: 17, color: Skin.secondary(dark).withValues(alpha: 0.8)),
+          ]),
+          onTap: () => _openLink(url)),
+    );
+  }
+
+  /// Icon + title with a secondary line under it (read-only info).
+  Widget _infoRow(IconData icon, String title, String subtitle, Color fg,
+      bool dark, List<Color> colors) {
+    return Semantics(
+      container: true,
+      label: '$title: $subtitle',
+      excludeSemantics: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: Row(
+            children: [
+              _iconChip(icon, colors),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(title,
+                        style: TextStyle(
+                            color: fg,
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 1),
+                    Text(subtitle,
+                        style: TextStyle(
+                            color: Skin.secondary(dark),
+                            fontSize: 13.5,
+                            height: 1.35)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _about(bool dark, Color fg) {
     final t = s.t;
+    final grey = Skin.secondary(dark);
+    final version = _version.isEmpty
+        ? ''
+        : '${t.versionLabel} ${localizeDigits(_version, t.code)}'
+            '${_versionCode > 0 ? ' (${localizeDigits('$_versionCode', t.code)})' : ''}';
     return [
       Glass(
         dark: dark,
         radius: 22,
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image.asset('assets/icons/icon_${s.appIcon}.png',
+                  width: 64,
+                  height: 64,
+                  errorBuilder: (_, __, ___) => GlassIcon(
+                      icon: Icons.sms_rounded,
+                      colors: [s.accent, const Color(0xFFBF5AF2)],
+                      size: 64)),
+            ),
+            const SizedBox(height: 10),
+            Text(t.appName,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: fg, fontSize: 20, fontWeight: FontWeight.w800)),
+            if (version.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(version,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: grey,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()])),
+            ],
+            const SizedBox(height: 10),
+            Text(t.aboutText,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: grey, fontSize: 13.5, height: 1.5)),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      _group(null, dark, [
+        _linkRow(Icons.code_rounded, 'GitHub', '@saeedBzdev', _githubUrl, fg,
+            dark, GlassPalette.slate),
+        _divider(dark),
+        _linkRow(Icons.source_rounded, t.sourceCode, 'NeonMessage', _repoUrl,
+            fg, dark, GlassPalette.blue),
+        _divider(dark),
+        _linkRow(Icons.send_rounded, 'Telegram', '@saeedbzdev', _telegramUrl,
+            fg, dark, GlassPalette.cyan),
+      ]),
+      const SizedBox(height: 16),
+      _group(null, dark, [
+        _infoRow(Icons.person_rounded, t.developer, 'saeedBzdev', fg, dark,
+            GlassPalette.indigo),
+        _divider(dark),
+        _infoRow(Icons.gavel_rounded, t.license, t.licenseValue, fg, dark,
+            GlassPalette.orange),
+      ]),
+      const SizedBox(height: 14),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Column(
           children: [
             Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                GlassIcon(
-                    icon: Icons.sms_rounded,
-                    colors: [s.accent, const Color(0xFFBF5AF2)],
-                    size: 44),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text('${t.appName} — ${t.version}',
+                Icon(Icons.auto_awesome_rounded, size: 15, color: s.accent),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(t.builtWithAi,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
-                          color: fg,
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800)),
+                          color: fg.withValues(alpha: 0.8),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600)),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Text(t.aboutText,
-                style: TextStyle(
-                    color: Skin.secondary(dark), fontSize: 13.5, height: 1.6)),
+            const SizedBox(height: 6),
+            Text(t.privacyLine,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: grey, fontSize: 12.5, height: 1.5)),
           ],
         ),
+      ),
+    ];
+  }
+
+  // ---- Backup & restore (offline, Storage Access Framework) ----
+
+  bool get _backupBusy => _backupPhase != null;
+
+  Future<void> _runBackup(bool export) async {
+    if (_backupBusy) return;
+    final t = s.t;
+    if (!export) {
+      final ok = await showGlassConfirm(context, s,
+          title: t.restoreConfirmTitle, body: t.restoreConfirmBody);
+      if (!ok || !mounted) return;
+    }
+    HapticFeedback.selectionClick();
+    setState(() {
+      _backupPhase = 'pick';
+      _backupDone = 0;
+      _backupTotal = 0;
+    });
+    final r = export
+        ? await SmsBridge.exportBackup()
+        : await SmsBridge.importBackup();
+    if (!mounted) return;
+    setState(() => _backupPhase = null);
+    final ok = r?['ok'] == true;
+    final error = '${r?['error'] ?? ''}';
+    int n(String k) => (r?[k] as num?)?.toInt() ?? 0;
+    if (error == 'cancelled') return;
+    if (ok) {
+      HapticFeedback.lightImpact();
+      if (export) {
+        _toast(context, t.backupDone(n('sms'), n('mms')));
+      } else {
+        await s.load(); // restored settings
+        SmsBridge.changes.add(null);
+        if (mounted) {
+          _toast(context, t.restoreDone(n('sms'), n('mms'), n('skipped')));
+        }
+      }
+    } else {
+      _toast(
+          context,
+          switch (error) {
+            'not_default' => t.restoreNeedsDefault,
+            'format' => t.backupInvalid,
+            _ => export ? t.backupFailed : t.restoreFailed,
+          });
+    }
+  }
+
+  List<Widget> _backup(bool dark, Color fg) {
+    final t = s.t;
+    final grey = Skin.secondary(dark);
+    final phase = _backupPhase;
+    final label = switch (phase) {
+      'write' => t.backupWriting,
+      'restore' => t.backupRestoring,
+      _ => t.backupReading,
+    };
+    final fraction = _backupTotal > 0
+        ? (_backupDone / _backupTotal).clamp(0.0, 1.0)
+        : null;
+    return [
+      Glass(
+        dark: dark,
+        radius: 22,
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GlassIcon(
+                icon: Icons.settings_backup_restore_rounded,
+                colors: GlassPalette.amber,
+                size: 40),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(t.backupHint,
+                  style: TextStyle(color: grey, fontSize: 13.5, height: 1.55)),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      _group(null, dark, [
+        _row(Icons.upload_file_rounded, t.backupExport, fg, dark,
+            colors: GlassPalette.blue,
+            trailing: _value('', dark, chevron: true),
+            onTap: _backupBusy ? null : () => _runBackup(true)),
+        _divider(dark),
+        _row(Icons.restore_rounded, t.backupImport, fg, dark,
+            colors: GlassPalette.green,
+            trailing: _value('', dark, chevron: true),
+            onTap: _backupBusy ? null : () => _runBackup(false)),
+      ]),
+      AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        child: phase == null || phase == 'pick'
+            ? const SizedBox(width: double.infinity)
+            : Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Glass(
+                  dark: dark,
+                  radius: 22,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                  child: Semantics(
+                    liveRegion: true,
+                    label: label,
+                    value: fraction == null ? null : '${(fraction * 100).round()}%',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          Expanded(
+                            child: Text(label,
+                                style: TextStyle(
+                                    color: fg,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                          if (fraction != null)
+                            Text(
+                                localizeDigits(
+                                    '$_backupDone / $_backupTotal', t.code),
+                                style: TextStyle(
+                                    color: grey,
+                                    fontSize: 13,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures()
+                                    ])),
+                        ]),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: LinearProgressIndicator(
+                            value: fraction,
+                            minHeight: 6,
+                            color: s.accent,
+                            backgroundColor: s.accent.withValues(alpha: 0.15),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
       ),
     ];
   }

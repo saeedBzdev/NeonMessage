@@ -13,11 +13,12 @@ import android.util.Log
  * .BROADCAST_WAP_PUSH" and the application/vnd.wap.mms-message mime type,
  * as Android requires for default-SMS eligibility.
  *
- * Downloading the MMS body from the carrier MMSC is still not implemented
- * (TODO(MMS)). But the message is no longer dropped: the sender and
- * subject are read from the m-notification-ind PDU and a placeholder
- * ("MMS message" + subject) is stored in the SMS inbox through SmsStore
- * (fallback store if the provider write fails), then notified like an SMS.
+ * Since 1.3.5 the m-notification-ind is handed to MmsDownloader, which
+ * stores a downloadable row and fetches the message through Android's MMS
+ * service (auto-download setting, retries, "tap to download"). Only when
+ * the provider refuses that row is the old fallback used: sender and
+ * subject from the PDU stored as an "MMS message" SMS placeholder through
+ * SmsStore, then notified like an SMS.
  * Receiving WAP_PUSH_DELIVER proves we are the default app, so there is no
  * default-app gate.
  */
@@ -43,6 +44,15 @@ class MmsReceiver : BroadcastReceiver() {
                 // Only m-notification-ind (0x82) announces a new message;
                 // delivery / read reports are not stored.
                 if (info != null && info.messageType != 0 && info.messageType != 0x82) return@Thread
+                // 1.3.5: real download (MmsDownloader). Only when the
+                // provider refuses the downloadable row do we fall back to
+                // the text placeholder below.
+                val full = try { data?.let { MmsPduParser.parse(it) } } catch (e: Exception) { null }
+                if (full != null && full.messageType == MmsPduParser.TYPE_NOTIFICATION_IND &&
+                    MmsDownloader.onNotificationInd(app, full, subId)) {
+                    try { SmsStore.flushPending(app) } catch (e: Exception) {}
+                    return@Thread
+                }
                 val sender = info?.from?.takeIf { it.isNotBlank() } ?: "MMS"
                 val body = if (info?.subject.isNullOrBlank()) "MMS message"
                 else "MMS message: ${info!!.subject}"

@@ -18,7 +18,11 @@
 - 🔊 **Send sounds** — Swoosh, Pop, Bubble, Chime or Glass (original synthesized sounds), or Off; silent / Do Not Disturb is respected.
 - ⏰ **Scheduled send** — write a message now, send it later.
 - 📎 **Attachments panel** — photos, camera, audio and quick-text favorites.
-- 🔔 **Notification actions** — Reply, Mark as read and Delete right from the notification.
+- 🔔 **Notification actions** — Reply, Mark as read and Delete right from the notification; messages with a one-time code get a **Copy code** button instead of Reply.
+- 📥 **Incoming MMS** — pictures, audio and text are downloaded through Android's MMS service on the SIM they arrived on (auto-download, or "Tap to download"), with automatic retries.
+- 📝 **Drafts** — unsent text is kept per conversation and shown in the list as a red "Draft:" line, like iOS.
+- 👉 **Swipe actions** — swipe a conversation to Pin / Mark as read or unread, or the other way to Archive / Delete (mirrored in RTL).
+- 💾 **Offline backup & restore** — Settings › Backup writes all SMS and MMS (with attachments) plus your settings into one .zip file you pick, and restores it with duplicate detection.
 - 📶 **Dual SIM** — choose the SIM card when sending; replies from a notification go out on the SIM the message arrived on.
 - 🔐 **PIN lock** — for the whole app and for individual conversations (only a salted hash is stored, never the PIN).
 - 🛡️ **Spam and OTP filters** — All / Unread / Codes / Spam filters, with one-time codes, phone numbers and links detected and tappable.
@@ -45,7 +49,7 @@ flutter pub get
 flutter build apk --release --target-platform android-arm64
 ```
 
-The APK ends up in `build/app/outputs/flutter-apk/app-release.apk`. A plain source build is signed with the debug key; the APKs on the Releases page are signed with the Neon Message release key. The GitHub Actions workflow in `.github/workflows/build.yml` builds the same APK on every push.
+The APK ends up in `build/app/outputs/flutter-apk/app-release.apk`. Tests: `flutter test` (Dart) and `cd android && ./gradlew :app:testDebugUnitTest` (Kotlin: MMS PDU parser, OTP extraction, backup codec). A plain source build is signed with the debug key; the APKs on the Releases page are signed with the Neon Message release key. The GitHub Actions workflow in `.github/workflows/build.yml` builds the same APK on every push.
 
 ## Privacy
 
@@ -55,7 +59,9 @@ The APK ends up in `build/app/outputs/flutter-apk/app-release.apk`. A plain sour
 
 ## Known limits
 
-- Downloading **incoming MMS** is not supported yet.
+- **Incoming MMS** need Neon Message to be the default SMS app and mobile data for the carrier's MMS service (Android routes it over the MMS APN, also while on Wi-Fi). Messages that expired on the carrier's server cannot be downloaded. In group MMS, your own number is only removed from the conversation when Android reports it.
+- Android shows at most three notification buttons, so a one-time-code notification has **Copy code · Mark as read · Delete** (no Reply).
+- **Restore** writes into Android's SMS database, so it needs Neon Message to be the default SMS app. PINs are never part of a backup.
 - An MMS can carry **one attachment**.
 - Lunar Hijri dates use the arithmetic (Kuwaiti) calendar and can be ±1 day off sighting-based calendars.
 - Pashto and Central Kurdish translations are best effort.
