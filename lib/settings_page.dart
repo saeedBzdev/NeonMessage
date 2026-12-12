@@ -1042,7 +1042,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   static const _githubUrl = 'https://github.com/saeedBzdev';
   static const _repoUrl = 'https://github.com/saeedBzdev/NeonMessage';
-  static const _telegramUrl = 'https://t.me/saeedbzdev';
+  static const _telegramUrl = 'https://t.me/neonappsupdate';
 
   Future<void> _openLink(String url) async {
     HapticFeedback.selectionClick();
@@ -1066,47 +1066,6 @@ class _SettingsPageState extends State<SettingsPage>
                 size: 17, color: Skin.secondary(dark).withValues(alpha: 0.8)),
           ]),
           onTap: () => _openLink(url)),
-    );
-  }
-
-  /// Icon + title with a secondary line under it (read-only info).
-  Widget _infoRow(IconData icon, String title, String subtitle, Color fg,
-      bool dark, List<Color> colors) {
-    return Semantics(
-      container: true,
-      label: '$title: $subtitle',
-      excludeSemantics: true,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 56),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          child: Row(
-            children: [
-              _iconChip(icon, colors),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            color: fg,
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 1),
-                    Text(subtitle,
-                        style: TextStyle(
-                            color: Skin.secondary(dark),
-                            fontSize: 13.5,
-                            height: 1.35)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 
@@ -1164,44 +1123,9 @@ class _SettingsPageState extends State<SettingsPage>
         _linkRow(Icons.source_rounded, t.sourceCode, 'NeonMessage', _repoUrl,
             fg, dark, GlassPalette.blue),
         _divider(dark),
-        _linkRow(Icons.send_rounded, 'Telegram', '@saeedbzdev', _telegramUrl,
+        _linkRow(Icons.send_rounded, 'Telegram', '@neonappsupdate', _telegramUrl,
             fg, dark, GlassPalette.cyan),
       ]),
-      const SizedBox(height: 16),
-      _group(null, dark, [
-        _infoRow(Icons.person_rounded, t.developer, 'saeedBzdev', fg, dark,
-            GlassPalette.indigo),
-        _divider(dark),
-        _infoRow(Icons.gavel_rounded, t.license, t.licenseValue, fg, dark,
-            GlassPalette.orange),
-      ]),
-      const SizedBox(height: 14),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        child: Column(
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.auto_awesome_rounded, size: 15, color: s.accent),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(t.builtWithAi,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: fg.withValues(alpha: 0.8),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(t.privacyLine,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: grey, fontSize: 12.5, height: 1.5)),
-          ],
-        ),
-      ),
     ];
   }
 
