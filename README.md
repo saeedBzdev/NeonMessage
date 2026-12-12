@@ -69,5 +69,3 @@ The APK ends up in `build/app/outputs/flutter-apk/app-release.apk`. Tests: `flut
 ## Author
 
 **saeedBzdev** — [GitHub](https://github.com/saeedBzdev) · [Telegram](https://t.me/neonappsupdate)
-
-This project was built with AI assistance (Hark).
