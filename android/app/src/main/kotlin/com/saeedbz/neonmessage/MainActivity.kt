@@ -82,6 +82,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        requestHighRefreshRate()
         captureCompose(intent)
         // Cold start from a notification tap: Dart asks for it with
         // takeOpenThread once the home screen is up.
@@ -102,6 +103,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        requestHighRefreshRate()
         syncPendingAsync()
         // The list also reloads on Dart's own resume event; this covers a
         // change that happened while the engine was paused.
@@ -119,6 +121,41 @@ class MainActivity : FlutterActivity() {
             try { SmsStore.recoverFromNotifications(app) } catch (e: Exception) {}
             try { SmsStore.flushPending(app) } catch (e: Exception) {}
         }.start()
+    }
+
+    /**
+     * 1.3.6: on 90/120/144 Hz screens, ask for the panel's fastest mode at
+     * the current resolution. Many phones (Xiaomi/HyperOS, OnePlus, Samsung
+     * "adaptive") keep apps at 60 Hz unless the window asks; Flutter then
+     * renders at whatever rate the display runs. The system still caps it
+     * (battery saver, the user's own refresh-rate setting, thermal limits),
+     * and nothing changes on a 60 Hz screen. Plain window attribute, no
+     * library; any OEM error is ignored.
+     */
+    private fun requestHighRefreshRate() {
+        try {
+            val d = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val current = d.mode
+            val best = d.supportedModes
+                .filter {
+                    it.physicalWidth == current.physicalWidth &&
+                        it.physicalHeight == current.physicalHeight
+                }
+                .maxByOrNull { it.refreshRate } ?: return
+            val lp = window.attributes
+            if (lp.preferredDisplayModeId == best.modeId) return
+            if (best.refreshRate <= current.refreshRate + 0.5f &&
+                lp.preferredDisplayModeId == 0) return
+            lp.preferredDisplayModeId = best.modeId
+            window.attributes = lp
+        } catch (e: Exception) {
+            // OEM display quirks: keep the system default.
+        }
     }
 
     /** Notification tap extras (SmsNotifier.openThreadIntent). */

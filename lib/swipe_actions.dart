@@ -249,7 +249,9 @@ class _SwipeActionRowState extends State<SwipeActionRow>
               ),
             );
           },
-          child: widget.child,
+          // Cached layer: dragging / settling only moves it (no repaint
+          // of the row's text, avatar and card every frame).
+          child: RepaintBoundary(child: widget.child),
         ),
       ),
     );

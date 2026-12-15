@@ -1,0 +1,22 @@
+# Changelog
+
+## 1.3.6 — 2026-12-15
+
+Performance and animation smoothness (GitHub issue #1). The look is unchanged: same Liquid Glass chrome, skins, wallpapers, colours and layout. No new permissions, no new libraries.
+
+### Smoother
+- **Faster, consistent screen transitions.** Every screen now opens with the same iOS slide in 0.34 s and closes in 0.3 s (was 0.5 s each way); the edge back-swipe still works and a transition can be reversed mid-way. The conversation list is no longer rebuilt twice during every slide, and its refresh after you come back now runs when the slide is over instead of in the middle of it.
+- **Opening a conversation** no longer rebuilds the whole message history in the middle of the slide. Chats you opened recently slide in with their messages already there.
+- **Message bubbles:** a message you send, or one you receive while the chat is open, now rises and fades in once from its corner (0.28 s). Opening a chat or scrolling the history never animates bubbles, and a sent bubble stays in place when Android confirms it — only its tick changes.
+- **Keyboard and typing:** opening or closing the keyboard no longer rebuilds every visible bubble on each frame, and typing only updates the send button and the character counter.
+- **Long conversations:** bubbles keep their identity across reloads (no more re-creating every visible bubble when an SMS arrives in another chat), links / numbers / codes in a bubble are detected once instead of on every rebuild, and removing trashed messages from a long conversation is faster.
+- **Micro-interactions:** header and dock buttons, the title pill, attachment tiles and the send button share one subtle press (scale 0.96, quick release) that no longer rebuilds the button; menus grow from their button without the bounce, and alerts and sheets use the same short iOS-style timing.
+- **Glass:** blur stays on the fixed glass chrome only, one shared blur per screen; open menus and swiped rows now move a cached layer instead of being redrawn every frame.
+- **120 Hz:** on 90 / 120 / 144 Hz phones Neon Message asks for the screen's fastest refresh rate (Android still lowers it in battery saver or when you chose 60 Hz).
+- **Remove animations:** with Android's *Remove animations* on, screens and menus only cross-fade briefly and nothing slides, scales or bounces.
+
+فارسی: نسخهٔ ۱.۳.۶ روان‌تر و سریع‌تر است و ظاهر برنامه هیچ تغییری نکرده است. همهٔ صفحه‌ها با یک انیمیشن یکسان و کوتاه‌تر (۰٫۳۴ ثانیه به‌جای ۰٫۵) باز و بسته می‌شوند، کشیدن از لبه برای برگشت همچنان کار می‌کند و لیست گفتگوها دیگر وسط انیمیشن دوباره ساخته نمی‌شود.
+فارسی: پیامی که می‌فرستید یا هنگام باز بودن گفتگو دریافت می‌کنید یک‌بار و نرم از گوشهٔ خودش ظاهر می‌شود؛ باز کردن گفتگو و اسکرول تاریخچه هیچ حبابی را متحرک نمی‌کند. باز و بسته شدن کیبورد و تایپ کردن دیگر همهٔ حباب‌ها را از نو نمی‌سازد و گفتگوهای طولانی روان‌تر اسکرول می‌شوند.
+فارسی: دکمه‌ها، منوها و برگه‌ها بازخورد لمسی یکسان و ظریف دارند، شیشهٔ مات فقط روی نوارهای ثابت است و در گوشی‌های ۹۰ / ۱۲۰ / ۱۴۴ هرتز برنامه بیشترین نرخ نوسازی صفحه را درخواست می‌کند. با گزینهٔ «حذف پویانمایی‌ها» در اندروید، فقط محو شدن کوتاه باقی می‌ماند.
+
+versionCode 11 — installs over 1.3.5 (code 10) and earlier (same signing key).

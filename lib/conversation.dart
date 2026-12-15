@@ -12,11 +12,17 @@ class ConversationPage extends StatefulWidget {
   final AppSettings settings;
   final SmsThread thread;
   final String initialText;
+
+  /// The route this page is shown in (handed in by [openConversation]),
+  /// so the page never has to look it up with `ModalRoute.of`, which would
+  /// make the whole chat rebuild whenever the route's status changes.
+  final ModalRoute<Object?>? route;
   const ConversationPage(
       {super.key,
       required this.settings,
       required this.thread,
-      this.initialText = ''});
+      this.initialText = '',
+      this.route});
   @override
   State<ConversationPage> createState() => _ConversationPageState();
 }
@@ -90,7 +96,31 @@ class _ConversationPageState extends State<ConversationPage> {
   int _playingPart = -1;
   final _downloading = <int>{};
 
+  /// Stable identity of each bubble across reloads (provider id, or the
+  /// local key of the optimistic bubble it replaced), so reloads update
+  /// bubbles in place instead of recreating every visible one.
+  final _keyOf = Expando<String>();
+
+  /// Bubbles that play the entrance once (sent / received while open).
+  final _animateKeys = <String>{};
+
+  /// First provider load applied (nothing animates before it).
+  bool _loadedOnce = false;
+
+  /// key -> index in the reversed list, rebuilt lazily after a change.
+  Map<String, int>? _indexOfKey;
+
   AppSettings get s => widget.settings;
+
+  String _key(SmsMessage m) => _keyOf[m] ??= _plainKey(m);
+
+  /// The message's own key (provider id, MMS id or local fingerprint),
+  /// ignoring any key it inherited from an optimistic bubble.
+  static String _plainKey(SmsMessage m) => m.id != 0
+      ? 's${m.id}'
+      : m.mmsId != 0
+          ? 'm${m.mmsId}'
+          : 'l${m.date}|${m.mine ? 1 : 0}|${m.text.hashCode}';
 
   bool get _mmsNeeded =>
       forceMms ||
@@ -101,6 +131,14 @@ class _ConversationPageState extends State<ConversationPage> {
   void initState() {
     super.initState();
     widget.thread.unread = 0;
+    // Re-opened chat: draw the history we had last time right away, so
+    // the page slides in complete (the fresh load only applies changes).
+    final cached = _ChatCache.get(widget.thread);
+    if (cached != null && widget.thread.messages.length <= 1) {
+      widget.thread.messages
+        ..clear()
+        ..addAll(cached);
+    }
     selectedSimId = s.defaultSimId;
     if (widget.initialText.isNotEmpty) {
       controller.text = widget.initialText;
@@ -176,6 +214,7 @@ class _ConversationPageState extends State<ConversationPage> {
 
   @override
   void dispose() {
+    _ChatCache.put(widget.thread);
     _draftTimer?.cancel();
     _saveDraft(mirror: true);
     controller.removeListener(_onComposerChanged);
@@ -195,17 +234,65 @@ class _ConversationPageState extends State<ConversationPage> {
   /// Reads the whole conversation (SMS + MMS) from the Android provider.
   /// The list is reversed (newest at the bottom = offset 0), so new data
   /// never needs a post-frame jump.
+  ///
+  /// 1.3.6: unchanged messages keep their object (and so their bubble),
+  /// nothing is rebuilt when nothing changed, the first result waits for
+  /// the push animation to finish, and only messages that really arrived
+  /// while the chat is open play the entrance.
   Future<void> _loadMessages() async {
     final th = widget.thread;
     if (th.threadId < 0 && th.address.isEmpty) return;
     final raw = await SmsBridge.getMessages(th.threadId, th.address);
     if (!mounted || raw.isEmpty) return;
-    final loaded = [
-      for (final m in raw) messageFromMap(m, s.t, s.dateFormat),
-    ].where((m) => !isTrashed(th.address, m)).toList();
+    final loaded = parseMessages(raw, th.address, s.t, s.dateFormat);
+    if (!_loadedOnce) {
+      // Never relayout the list in the middle of the page slide.
+      await afterRouteTransition(widget.route);
+      if (!mounted) return;
+    }
+    final previous = th.messages;
+    // Previous messages by their plain provider key: a confirmed message
+    // that inherited an optimistic bubble's key is still found by its own
+    // id on later reloads (and the new object then takes the inherited
+    // key over, so it is not treated as new).
+    final prevByKey = <String, SmsMessage>{
+      for (final m in previous) _plainKey(m): m,
+    };
+    // Optimistic local bubbles (id 0) that the provider now has: the
+    // provider row inherits the local key, so the bubble stays in place.
+    final locals = [
+      for (final m in previous)
+        if (m.mine && m.id == 0 && m.mmsId == 0) m,
+    ];
+    final merged = <SmsMessage>[];
+    final fresh = <String>[];
+    for (final l in loaded) {
+      var old = prevByKey[_plainKey(l)];
+      var k = old != null ? _key(old) : _key(l);
+      if (old != null) _keyOf[l] = k;
+      if (old == null && l.mine && locals.isNotEmpty) {
+        for (final local in locals) {
+          if (local.text == l.text &&
+              local.isMms == l.isMms &&
+              (l.date - local.date).abs() < 10 * 60 * 1000) {
+            k = _key(local);
+            _keyOf[l] = k;
+            old = local;
+            locals.remove(local);
+            break;
+          }
+        }
+      }
+      if (old != null && sameMessage(old, l)) {
+        merged.add(old);
+      } else {
+        merged.add(l);
+        if (old == null) fresh.add(k);
+      }
+    }
     // Keep local bubbles that never reached the provider (failed sends,
     // MMS still waiting for the system's result when not default app).
-    final pending = th.messages.where((m) =>
+    final pending = previous.where((m) =>
         m.mine &&
         (m.status == DeliveryStatus.failed ||
             m.status == DeliveryStatus.sending) &&
@@ -214,15 +301,33 @@ class _ConversationPageState extends State<ConversationPage> {
             l.text == m.text &&
             l.isMms == m.isMms &&
             (l.date - m.date).abs() < 10 * 60 * 1000));
-    setState(() {
-      th.messages
-        ..clear()
-        ..addAll(loaded)
-        ..addAll(pending);
-      if (th.messages.isNotEmpty && th.last.date > th.lastDate) {
-        th.lastDate = th.last.date;
+    merged.addAll(pending);
+    final unchanged = _loadedOnce &&
+        merged.length == previous.length &&
+        Iterable<int>.generate(merged.length)
+            .every((i) => identical(merged[i], previous[i]));
+    final firstLoad = !_loadedOnce;
+    _loadedOnce = true;
+    if (!unchanged) {
+      // Entrance only for a few really new messages at the bottom (not on
+      // first load, not for a restore that adds hundreds at once).
+      if (!firstLoad && fresh.isNotEmpty && fresh.length <= 3) {
+        final tail = {
+          for (final m in merged.skip(merged.length > 3 ? merged.length - 3 : 0))
+            _key(m)
+        };
+        _animateKeys.addAll(fresh.where(tail.contains));
       }
-    });
+      setState(() {
+        th.messages
+          ..clear()
+          ..addAll(merged);
+        _indexOfKey = null;
+        if (th.messages.isNotEmpty && th.last.date > th.lastDate) {
+          th.lastDate = th.last.date;
+        }
+      });
+    }
     SmsBridge.markRead(th.threadId, address: th.address);
   }
 
@@ -231,12 +336,20 @@ class _ConversationPageState extends State<ConversationPage> {
     if (address.isEmpty) return;
     final list = await SmsBridge.getScheduled(address);
     if (!mounted) return;
+    // Called on every provider change: rebuild only when it changed.
+    if (jsonEncode(list) == jsonEncode(scheduled)) return;
     setState(() => scheduled = list);
   }
 
   Future<void> _loadSims() async {
     final real = await SmsBridge.getSims();
     if (!mounted) return;
+    final same = real.length == sims.length &&
+        Iterable<int>.generate(real.length).every((i) =>
+            real[i].subscriptionId == sims[i].subscriptionId &&
+            real[i].label == sims[i].label &&
+            real[i].number == sims[i].number);
+    if (same && (selectedSimId >= 0 || sims.isEmpty)) return;
     setState(() {
       sims = real;
       if (selectedSimId < 0 && sims.isNotEmpty) {
@@ -271,8 +384,7 @@ class _ConversationPageState extends State<ConversationPage> {
     if (!scroll.hasClients) return;
     if (animate) {
       scroll.animateTo(0,
-          duration: const Duration(milliseconds: 280),
-          curve: Curves.easeOutCubic);
+          duration: NeonMotion.bubbleIn, curve: NeonMotion.easeOut);
     } else {
       scroll.jumpTo(0);
     }
@@ -337,6 +449,7 @@ class _ConversationPageState extends State<ConversationPage> {
         localPath: att?.path ?? '',
         status: DeliveryStatus.sending);
     _clearDraft();
+    _animateKeys.add(_key(message));
     setState(() {
       widget.thread.messages.add(message);
       widget.thread.lastDate = message.date;
@@ -432,6 +545,7 @@ class _ConversationPageState extends State<ConversationPage> {
         time: _hhmm(DateTime.now()),
         date: DateTime.now().millisecondsSinceEpoch,
         status: DeliveryStatus.sending);
+    _animateKeys.add(_key(message));
     setState(() {
       widget.thread.messages.remove(old);
       widget.thread.messages.add(message);
@@ -761,11 +875,11 @@ class _ConversationPageState extends State<ConversationPage> {
         break;
       }
     }
-    final mq = MediaQuery.of(context);
-    final kb = mq.viewInsets.bottom;
-    if (kb > 160) _keyboardHeight = kb;
-    final topPad = mq.padding.top + 62;
+    // Only the padding aspect: the keyboard's per-frame insets must not
+    // rebuild the whole chat (1.3.6 perf; see _KeyboardHeightProbe).
+    final topPad = MediaQuery.paddingOf(context).top + 62;
     final listBottom = _barHeight + 6;
+    _indexOfKey = null;
     return PopScope(
       canPop: !panelOpen,
       onPopInvokedWithResult: (didPop, _) {
@@ -776,6 +890,13 @@ class _ConversationPageState extends State<ConversationPage> {
             child: Stack(
           children: [
             Positioned.fill(child: Wallpaper(s: s)),
+            Positioned(
+              left: 0,
+              top: 0,
+              child: _KeyboardHeightProbe(onHeight: (kb) {
+                if (kb > 160) _keyboardHeight = kb;
+              }),
+            ),
             Positioned.fill(
               child: EdgeFade(
                 top: topPad,
@@ -795,6 +916,16 @@ class _ConversationPageState extends State<ConversationPage> {
                         padding: EdgeInsets.fromLTRB(
                             12, topPad + 8, 12, listBottom + 6),
                         itemCount: msgs.length + 1,
+                        // Keyed bubbles are found again after an insert at
+                        // the bottom, so they are updated, not recreated.
+                        findChildIndexCallback: (key) {
+                          if (key is! ValueKey<String>) return null;
+                          final map = _indexOfKey ??= {
+                            for (var j = 0; j < msgs.length; j++)
+                              _key(msgs[j]): msgs.length - 1 - j,
+                          };
+                          return map[key.value];
+                        },
                         itemBuilder: (context, i) {
                           if (i == msgs.length) {
                             return _topLabel(thread, dark);
@@ -805,8 +936,13 @@ class _ConversationPageState extends State<ConversationPage> {
                               idx > 0 && msgs[idx - 1].mine == m.mine;
                           final lastOfGroup = idx == msgs.length - 1 ||
                               msgs[idx + 1].mine != m.mine;
-                          return KeyedSubtree(
-                            key: ObjectKey(m),
+                          final key = _key(m);
+                          return BubbleEntrance(
+                            key: ValueKey(key),
+                            // Plays once; scrolling away and back does not
+                            // replay it.
+                            animate: _animateKeys.remove(key),
+                            mine: m.mine,
                             child: _bubble(m, dark, fg, t,
                                 tail: lastOfGroup,
                                 tight: prevSame,
@@ -1049,17 +1185,12 @@ class _ConversationPageState extends State<ConversationPage> {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: controller,
-          builder: (context, value, _) {
-            final has = value.text.trim().isNotEmpty ||
-                attachment != null ||
-                (showSubject && subjectCtrl.text.trim().isNotEmpty);
-            final counter = _counter;
+        // 1.3.6: only the parts that depend on the typed text (counter row,
+        // send button) listen to the composer; a keystroke no longer
+        // rebuilds the chips, the field and the attachment panel.
+        child: Builder(
+          builder: (context) {
             final mms = _mmsNeeded;
-            final showInfo = mms ||
-                sims.length > 1 ||
-                (s.showCharCounter && value.text.isNotEmpty);
             final att = attachment;
             return Column(
               mainAxisSize: MainAxisSize.min,
@@ -1107,8 +1238,15 @@ class _ConversationPageState extends State<ConversationPage> {
                       title: t.scheduleSend,
                       subtitle: t.scheduledAt(_when(scheduleAt!)),
                       onRemove: () => setState(() => scheduleAt = null)),
-                if (showInfo)
-                  Padding(
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: controller,
+                  builder: (context, value, _) {
+                final counter = _counter;
+                final showInfo = mms ||
+                    sims.length > 1 ||
+                    (s.showCharCounter && value.text.isNotEmpty);
+                if (!showInfo) return const SizedBox.shrink();
+                return Padding(
                     padding: const EdgeInsetsDirectional.only(
                         start: 56, end: 12, bottom: 5),
                     child: Row(
@@ -1157,7 +1295,9 @@ class _ConversationPageState extends State<ConversationPage> {
                                   fontWeight: FontWeight.w600)),
                       ],
                     ),
-                  ),
+                  );
+                  },
+                ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -1246,41 +1386,10 @@ class _ConversationPageState extends State<ConversationPage> {
                                   ),
                                 ),
                                 const SizedBox(width: 6),
-                                Semantics(
-                                  button: true,
-                                  enabled: has,
-                                  label: scheduleAt != null
-                                      ? t.scheduleSend
-                                      : t.send,
-                                  child: GestureDetector(
-                                    onTap: has ? _send : null,
-                                    child: AnimatedScale(
-                                      scale: has ? 1 : 0.86,
-                                      duration:
-                                          const Duration(milliseconds: 180),
-                                      curve: Curves.easeOutBack,
-                                      child: AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 180),
-                                        width: 32,
-                                        height: 32,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: has
-                                              ? (Skin.neon ? null : s.accent)
-                                              : grey.withValues(alpha: 0.35),
-                                          gradient:
-                                              has ? Skin.mineGradient() : null,
-                                        ),
-                                        child: Icon(
-                                            scheduleAt != null
-                                                ? Icons.schedule_send_rounded
-                                                : Icons.arrow_upward_rounded,
-                                            color: Colors.white,
-                                            size: scheduleAt != null ? 17 : 20),
-                                      ),
-                                    ),
-                                  ),
+                                ValueListenableBuilder<TextEditingValue>(
+                                  valueListenable: controller,
+                                  builder: (context, value, _) =>
+                                      _sendButton(value, grey),
                                 ),
                               ],
                             ),
@@ -1311,6 +1420,44 @@ class _ConversationPageState extends State<ConversationPage> {
               ],
             );
           },
+        ),
+      ),
+    );
+  }
+
+  /// Round send button: enabled state follows the composer; press
+  /// feedback like every other glass control (Pressable).
+  Widget _sendButton(TextEditingValue value, Color grey) {
+    final t = s.t;
+    final has = value.text.trim().isNotEmpty ||
+        attachment != null ||
+        (showSubject && subjectCtrl.text.trim().isNotEmpty);
+    return Pressable(
+      semanticLabel: scheduleAt != null ? t.scheduleSend : t.send,
+      enabled: has,
+      onTap: has ? _send : null,
+      child: AnimatedScale(
+        scale: has ? 1 : 0.86,
+        duration: NeonMotion.small,
+        curve: NeonMotion.easeOut,
+        child: AnimatedContainer(
+          duration: NeonMotion.small,
+          curve: NeonMotion.easeOut,
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: has
+                ? (Skin.neon ? null : s.accent)
+                : grey.withValues(alpha: 0.35),
+            gradient: has ? Skin.mineGradient() : null,
+          ),
+          child: Icon(
+              scheduleAt != null
+                  ? Icons.schedule_send_rounded
+                  : Icons.arrow_upward_rounded,
+              color: Colors.white,
+              size: scheduleAt != null ? 17 : 20),
         ),
       ),
     );
@@ -2274,5 +2421,49 @@ class _MmsImageState extends State<_MmsImage> {
       child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320), child: img),
     );
+  }
+}
+
+/// Reports the keyboard height (view insets) without making the chat
+/// depend on them: only this leaf rebuilds on each frame of the keyboard
+/// animation (1.3.0-1.3.5 rebuilt every visible bubble 12+ times).
+class _KeyboardHeightProbe extends StatelessWidget {
+  final ValueChanged<double> onHeight;
+  const _KeyboardHeightProbe({required this.onHeight});
+  @override
+  Widget build(BuildContext context) {
+    onHeight(MediaQuery.viewInsetsOf(context).bottom);
+    return const SizedBox.shrink();
+  }
+}
+
+/// The last parsed history of a few recently opened chats (memory only),
+/// so re-opening one slides in complete instead of filling in mid-slide.
+abstract final class _ChatCache {
+  static const _max = 8;
+  static final _byThread = <String, List<SmsMessage>>{};
+  static bool _hooked = false;
+
+  static List<SmsMessage>? get(SmsThread th) {
+    final list = _byThread.remove(th.id);
+    if (list == null) return null;
+    _byThread[th.id] = list; // most recent last
+    return List.of(list);
+  }
+
+  static void drop(SmsThread th) => _byThread.remove(th.id);
+
+  static void put(SmsThread th) {
+    if (!_hooked) {
+      // Anything moved to / restored from the trash: forget all copies.
+      _hooked = true;
+      store.addListener(_byThread.clear);
+    }
+    if (th.messages.length <= 1) return;
+    _byThread.remove(th.id);
+    _byThread[th.id] = List.of(th.messages);
+    while (_byThread.length > _max) {
+      _byThread.remove(_byThread.keys.first);
+    }
   }
 }

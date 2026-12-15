@@ -12,6 +12,7 @@
 
 - 📱 **Real default SMS/MMS app** — reads, receives and sends your real text messages once it is set as the default SMS app (Android's SMS role), with all the receivers and services Android requires.
 - 🫧 **iOS 26 liquid-glass UI** — floating glass header pill and bottom dock with backdrop blur and specular highlights, and **3 skins**: Liquid Glass, Minimal and Neon.
+- ⚡ **Smooth by design** — one quick iOS slide for every screen, bubbles that rise in only when a message is sent or received, no rebuilds while the keyboard moves, subtle press feedback on every glass control, and the screen's highest refresh rate (90 / 120 / 144 Hz) where the phone allows it. *Remove animations* is respected.
 - 🖼️ **Wallpapers** — iOS 26, plain white, light grey, dark, aurora, or any picture from your gallery.
 - 🎨 **4 app icons** — blue, purple, dark and green, switchable from Settings › Display.
 - ✅ **Sent and delivered ticks** — clock while sending, ✓ Sent, ✓✓ Delivered (with delivery reports on) and a red ! for failed messages, tap to retry.
@@ -28,6 +29,8 @@
 - 🛡️ **Spam and OTP filters** — All / Unread / Codes / Spam filters, with one-time codes, phone numbers and links detected and tappable.
 - 🌍 **10 languages** — English, Persian (full RTL), Arabic, Turkish, Urdu, Pashto, Central Kurdish, Russian, German and French.
 - Also: trash with restore, blocked contacts, bubble styles, font and font-size choice, Gregorian / Solar Hijri / Lunar Hijri dates, light / dark / system theme.
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md) (English + فارسی).
 
 ## Requirements
 

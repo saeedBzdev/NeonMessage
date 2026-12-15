@@ -148,12 +148,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final address = '${c['address'] ?? ''}'.trim();
     final body = '${c['body'] ?? ''}';
     if (address.isEmpty) {
-      await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => NewMessagePage(
+      await pushPage<void>(
+          context,
+          (_) => NewMessagePage(
               settings: s,
               threads: threads,
               contacts: contacts,
-              initialBody: body)));
+              initialBody: body));
       if (mounted) unawaited(_loadRealThreads());
       return;
     }
@@ -322,10 +323,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     return b.toString();
   }
 
+  /// Drops the search field's focus without making Home depend on the
+  /// focus scope (FocusScope.of registered a dependency, so every route
+  /// push / pop rebuilt the whole list twice mid-animation: 1.3.6 perf).
+  void _unfocus() => FocusManager.instance.primaryFocus?.unfocus();
+
   /// Opens a conversation; on return the row updates instantly from the
   /// thread object the conversation mutated, then data reloads quietly.
   Future<void> _open(SmsThread thread) async {
-    FocusScope.of(context).unfocus();
+    _unfocus();
     await openConversation(context, s, thread);
     if (!mounted) return;
     if (thread.unread == 0) {
@@ -347,13 +353,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   Future<void> _openNewMessage() async {
-    FocusScope.of(context).unfocus();
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            NewMessagePage(settings: s, threads: threads, contacts: contacts),
-      ),
-    );
+    _unfocus();
+    await pushPage<void>(
+        context,
+        (_) =>
+            NewMessagePage(settings: s, threads: threads, contacts: contacts));
     if (!mounted) return;
     _signature = '';
     setState(() {}); // a thread may have been created
@@ -361,27 +365,29 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   Future<void> _openSettings() async {
-    FocusScope.of(context).unfocus();
-    await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) =>
-            SettingsPage(settings: s, threads: threads, contacts: contacts)));
+    _unfocus();
+    await pushPage<void>(
+        context,
+        (_) =>
+            SettingsPage(settings: s, threads: threads, contacts: contacts));
     if (mounted) setState(() {});
   }
 
   Future<void> _openContacts() async {
-    FocusScope.of(context).unfocus();
-    await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) =>
-            ContactsPage(settings: s, threads: threads, contacts: contacts)));
+    _unfocus();
+    await pushPage<void>(
+        context,
+        (_) =>
+            ContactsPage(settings: s, threads: threads, contacts: contacts));
     if (!mounted) return;
     setState(() {});
     unawaited(_loadRealThreads());
   }
 
   Future<void> _openTrash() async {
-    FocusScope.of(context).unfocus();
-    await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => TrashPage(settings: s, threads: threads)));
+    _unfocus();
+    await pushPage<void>(
+        context, (_) => TrashPage(settings: s, threads: threads));
     if (!mounted) return;
     _signature = '';
     setState(() {});
@@ -587,6 +593,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           for (final m in all) {
             store.moveToTrash(thread, m);
           }
+          _ChatCache.drop(thread);
           if (!mounted) return;
           setState(() => threads.remove(thread));
           _toast(context, t.deletedToTrash);
@@ -604,6 +611,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           for (final m in all) {
             await SmsBridge.deleteSms(thread.address, m.text);
           }
+          _ChatCache.drop(thread);
           if (!mounted) return;
           setState(() => threads.remove(thread));
         },
@@ -1172,6 +1180,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       store.moveToTrash(th, m);
     }
     drafts.clear(th.address);
+    _ChatCache.drop(th);
     if (!mounted) return;
     setState(() => threads.remove(th));
     _toast(context, t.deletedToTrash);

@@ -141,7 +141,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   void _push(String section) {
     Navigator.of(context)
-        .push(MaterialPageRoute(
+        .push(NeonPageRoute(
             builder: (_) => SettingsPage(
                 settings: s,
                 threads: widget.threads,
@@ -686,7 +686,8 @@ class _SettingsPageState extends State<SettingsPage>
       child: Column(
         children: [
           AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
+            duration: NeonMotion.small,
+            curve: Curves.ease,
             height: 96,
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -866,7 +867,8 @@ class _SettingsPageState extends State<SettingsPage>
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
+        duration: NeonMotion.small,
+            curve: Curves.ease,
         width: 28,
         height: 28,
         decoration: BoxDecoration(
@@ -971,7 +973,7 @@ class _SettingsPageState extends State<SettingsPage>
             colors: GlassPalette.red,
             trailing:
                 _value('${s.blockedAddresses.length}', dark, chevron: true),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            onTap: () => Navigator.of(context).push(NeonPageRoute(
                 builder: (_) => BlockedPage(
                     settings: s,
                     threads: widget.threads,
@@ -981,7 +983,7 @@ class _SettingsPageState extends State<SettingsPage>
             colors: GlassPalette.orange,
             trailing: _value('${store.trash.length}', dark, chevron: true),
             onTap: () async {
-          await Navigator.of(context).push(MaterialPageRoute(
+          await Navigator.of(context).push(NeonPageRoute(
               builder: (_) => TrashPage(settings: s, threads: widget.threads)));
           if (mounted) setState(() {});
         }),
@@ -1680,7 +1682,8 @@ class _SettingsPageState extends State<SettingsPage>
                 behavior: HitTestBehavior.opaque,
                 onTap: () => onChanged(i),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
+                  duration: NeonMotion.small,
+            curve: Curves.ease,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                   decoration: BoxDecoration(

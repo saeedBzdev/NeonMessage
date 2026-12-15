@@ -15,6 +15,7 @@ import 'i18n.dart';
 import 'otp.dart';
 import 'swipe_actions.dart';
 
+part 'motion.dart';
 part 'ui_kit.dart';
 part 'home.dart';
 part 'conversation.dart';
@@ -1301,7 +1302,20 @@ String messageTime(int millis, Strings t, String dateFormat) {
   if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
     return hm;
   }
-  return '${formatDateShort(dt, dateFormat, t.code)} $hm';
+  return '${_shortDay(dt, dateFormat, t.code)} $hm';
+}
+
+/// formatDateShort memoized per calendar day (a conversation has many
+/// messages per day; the calendar conversion + digit localization ran
+/// once per message on every reload).
+final _shortDays = <String, Map<int, String>>{};
+String _shortDay(DateTime dt, String dateFormat, String code) {
+  final byDay = _shortDays.putIfAbsent('$dateFormat|$code', () => {});
+  final day = dt.year * 10000 + dt.month * 100 + dt.day;
+  final hit = byDay[day];
+  if (hit != null) return hit;
+  if (byDay.length > 5000) byDay.clear();
+  return byDay[day] = formatDateShort(dt, dateFormat, code);
 }
 
 SmsMessage messageFromMap(Map<String, Object?> m, Strings t, String dateFormat) {
@@ -1346,6 +1360,63 @@ bool isTrashed(String address, SmsMessage m) {
     }
   }
   return false;
+}
+
+/// Parses a conversation from the provider and drops the messages the
+/// user moved to the trash, in one pass. Same rule as [isTrashed], but
+/// the trash is indexed once (O(messages + trash) instead of
+/// O(messages × trash): 2000 rows × 300 trash items was ~15 ms of UI
+/// thread work per reload in debug JIT, more on a phone).
+List<SmsMessage> parseMessages(
+    List<Map<String, Object?>> raw, String address, Strings t,
+    String dateFormat) {
+  // "mine|text" -> newest deletedAt for this address.
+  final trashed = <String, int>{};
+  for (final item in store.trash) {
+    if (item.address != address) continue;
+    final k = '${item.mine ? 1 : 0}|${item.text}';
+    final prev = trashed[k];
+    if (prev == null || item.deletedAt > prev) trashed[k] = item.deletedAt;
+  }
+  final out = <SmsMessage>[];
+  for (final m in raw) {
+    final msg = messageFromMap(m, t, dateFormat);
+    if (trashed.isNotEmpty) {
+      final at = trashed['${msg.mine ? 1 : 0}|${msg.text}'];
+      if (at != null && (msg.date == 0 || msg.date <= at)) continue;
+    }
+    out.add(msg);
+  }
+  return out;
+}
+
+/// True when two parsed messages would draw the same bubble (used to keep
+/// the existing object, and so the existing bubble, across reloads).
+bool sameMessage(SmsMessage a, SmsMessage b) =>
+    a.id == b.id &&
+    a.mmsId == b.mmsId &&
+    a.date == b.date &&
+    a.mine == b.mine &&
+    a.isMms == b.isMms &&
+    a.status == b.status &&
+    a.text == b.text &&
+    a.time == b.time &&
+    a.subject == b.subject &&
+    a.attachKind == b.attachKind &&
+    a.partId == b.partId &&
+    a.attachName == b.attachName &&
+    a.localPath == b.localPath &&
+    a.mmsState == b.mmsState &&
+    a.mmsSize == b.mmsSize &&
+    _sameInts(a.moreImages, b.moreImages);
+
+bool _sameInts(List<int> a, List<int> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// Contacts read from the phone (READ_CONTACTS). Filled by the shell.
@@ -1400,9 +1471,10 @@ class _NeonMessageAppState extends State<NeonMessageApp> {
               colorScheme: ColorScheme.fromSeed(
                   seedColor: settings.accent, brightness: b),
               scaffoldBackgroundColor: Colors.transparent,
+              // One page transition everywhere (see motion.dart).
               pageTransitionsTheme: const PageTransitionsTheme(builders: {
-                TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-                TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+                TargetPlatform.android: NeonPageTransitionsBuilder(),
+                TargetPlatform.iOS: NeonPageTransitionsBuilder(),
               }),
             ));
   }
@@ -1484,19 +1556,24 @@ Future<void> openConversation(
     {String initialText = ''}) async {
   if (s.lockedThreadIds.contains(thread.id)) {
     final ok = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
+      NeonPageRoute(
         builder: (_) => PinGatePage(
             settings: s, scope: thread.id, title: thread.displayName),
       ),
     );
     if (ok != true || !context.mounted) return;
   }
-  await Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => ConversationPage(
-          settings: s, thread: thread, initialText: initialText),
-    ),
+  // The page gets its route handed in (no ModalRoute.of dependency, so
+  // the chat does not rebuild when the route's status changes).
+  late final NeonPageRoute<void> route;
+  route = NeonPageRoute<void>(
+    builder: (_) => ConversationPage(
+        settings: s, thread: thread, initialText: initialText, route: route),
   );
+  await Navigator.of(context).push(route);
+  // Return once the pop animation is over, so the caller's list update
+  // and reload never run in the middle of the slide back.
+  await afterRouteTransition(route);
 }
 
 // ---------------------------------------------------------------------------
@@ -1534,12 +1611,32 @@ class SmartText extends StatefulWidget {
 class _SmartTextState extends State<SmartText> {
   final _recognizers = <TapGestureRecognizer>[];
 
+  /// Parsed spans, rebuilt only when the text, style or highlight change
+  /// (not on every rebuild of the conversation: 1.3.6 perf).
+  List<TextSpan>? _spans;
+
+  @override
+  void didUpdateWidget(SmartText old) {
+    super.didUpdateWidget(old);
+    if (old.text != widget.text ||
+        old.style != widget.style ||
+        old.highlight != widget.highlight ||
+        old.t.code != widget.t.code) {
+      _spans = null;
+    }
+  }
+
   @override
   void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
     for (final r in _recognizers) {
       r.dispose();
     }
-    super.dispose();
+    _recognizers.clear();
   }
 
   // URL | Iranian phone | OTP code (4-8 digits, latin/fa/ar digits).
@@ -1548,12 +1645,8 @@ class _SmartTextState extends State<SmartText> {
       r'|((?:\+98|0098|0)9[0-9۰-۹٠-٩]{9}|0[0-9۰-۹٠-٩]{2,3}[- ]?[0-9۰-۹٠-٩]{7,8})'
       r'|(?<![0-9۰-۹٠-٩])([0-9۰-۹٠-٩]{4,8})(?![0-9۰-۹٠-٩])');
 
-  @override
-  Widget build(BuildContext context) {
-    for (final r in _recognizers) {
-      r.dispose();
-    }
-    _recognizers.clear();
+  List<TextSpan> _parse() {
+    _disposeRecognizers();
     final spans = <TextSpan>[];
     var last = 0;
     for (final m in _pattern.allMatches(widget.text)) {
@@ -1570,12 +1663,12 @@ class _SmartTextState extends State<SmartText> {
             final opened = await SmsBridge.openUrl(url);
             if (!opened) {
               await Clipboard.setData(ClipboardData(text: url));
-              if (context.mounted) _toast(context, widget.t.linkCopied);
+              if (mounted) _toast(context, widget.t.linkCopied);
             }
           } else {
             await Clipboard.setData(
                 ClipboardData(text: _latinDigits(value)));
-            if (context.mounted) {
+            if (mounted) {
               _toast(context,
                   isPhone ? widget.t.numberCopied : widget.t.otpCopied);
             }
@@ -1597,6 +1690,12 @@ class _SmartTextState extends State<SmartText> {
     if (last < widget.text.length) {
       spans.add(TextSpan(text: widget.text.substring(last)));
     }
+    return spans;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = _spans ??= _parse();
     return Text.rich(TextSpan(style: widget.style, children: spans),
         textDirection: textDirOf(widget.text));
   }

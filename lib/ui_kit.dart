@@ -716,7 +716,10 @@ class _LiquidRimPainter extends CustomPainter {
 /// Fades the edges of a scrolling list that runs edge-to-edge behind the
 /// floating glass header and docks, so text under the glass stays
 /// readable. [top]/[bottom] are the heights of the chrome bands.
-class EdgeFade extends StatelessWidget {
+///
+/// 1.3.6: the mask shader is built once per size instead of on every
+/// scroll frame (the ShaderMask's callback runs on each repaint).
+class EdgeFade extends StatefulWidget {
   final Widget child;
   final double top;
   final double bottom;
@@ -724,7 +727,38 @@ class EdgeFade extends StatelessWidget {
       {super.key, required this.child, required this.top, required this.bottom});
 
   @override
+  State<EdgeFade> createState() => _EdgeFadeState();
+}
+
+class _EdgeFadeState extends State<EdgeFade> {
+  Rect? _rect;
+  List<double>? _stops;
+  Shader? _shader;
+
+  Shader _shaderFor(Rect rect, List<double> stops) {
+    if (_shader != null && rect == _rect && _sameDoubles(stops, _stops)) {
+      return _shader!;
+    }
+    _rect = rect;
+    _stops = stops;
+    return _shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [
+        Color(0x33000000),
+        Color(0x8C000000),
+        Color(0xFF000000),
+        Color(0xFF000000),
+        Color(0x99000000),
+        Color(0x40000000),
+      ],
+      stops: stops,
+    ).createShader(rect);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final top = widget.top, bottom = widget.bottom, child = widget.child;
     if (Skin.minimal) return child;
     return LayoutBuilder(builder: (context, c) {
       final h = c.maxHeight;
@@ -733,25 +767,23 @@ class EdgeFade extends StatelessWidget {
       final t2 = ((top + 6) / h).clamp(0.0, 1.0);
       final b1 = (1 - (bottom + 6) / h).clamp(t2, 1.0);
       final b2 = (1 - bottom * 0.45 / h).clamp(b1, 1.0);
+      final stops = [0.0, t1, t2, b1, b2, 1.0];
       return ShaderMask(
         blendMode: BlendMode.dstIn,
-        shaderCallback: (rect) => LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: const [
-            Color(0x33000000),
-            Color(0x8C000000),
-            Color(0xFF000000),
-            Color(0xFF000000),
-            Color(0x99000000),
-            Color(0x40000000),
-          ],
-          stops: [0.0, t1, t2, b1, b2, 1.0],
-        ).createShader(rect),
+        shaderCallback: (rect) => _shaderFor(rect, stops),
         child: child,
       );
     });
   }
+}
+
+bool _sameDoubles(List<double>? a, List<double>? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null || a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// Reports its child's size after layout (used to pad lists that scroll
@@ -780,46 +812,80 @@ class _MeasureSizeState extends State<MeasureSize> {
   }
 }
 
-/// Small press-down scale feedback for glass buttons.
+/// Press-down scale feedback, the one micro-interaction every glass
+/// control shares (header and dock buttons, title pills, attachment
+/// tiles, the send button).
+///
+/// 1.3.6: driven by an AnimationController + ScaleTransition, so a press
+/// never rebuilds the control (1.3.5 called setState twice per tap and
+/// rebuilt the glass subtree). Presses in fast ([NeonMotion.pressIn]),
+/// releases a little slower ([NeonMotion.pressOut]) with a strong
+/// ease-out, scale [NeonMotion.pressScale]. No scale with reduce motion.
 class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final String? semanticLabel;
+  final bool enabled;
   const Pressable(
       {super.key,
       required this.child,
       this.onTap,
       this.onLongPress,
-      this.semanticLabel});
+      this.semanticLabel,
+      this.enabled = true});
   @override
   State<Pressable> createState() => _PressableState();
 }
 
-class _PressableState extends State<Pressable> {
-  bool _down = false;
-  void _set(bool v) {
-    if (_down != v) setState(() => _down = v);
+class _PressableState extends State<Pressable>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+      vsync: this,
+      duration: NeonMotion.pressIn,
+      reverseDuration: NeonMotion.pressOut);
+  late final Animation<double> _scale = Tween<double>(
+          begin: 1, end: NeonMotion.pressScale)
+      .animate(CurvedAnimation(
+          parent: _c, curve: NeonMotion.easeOut, reverseCurve: NeonMotion.easeOut));
+
+  bool get _active => widget.onTap != null || widget.onLongPress != null;
+
+  void _down() {
+    if (!_active || NeonMotion.reduced(context)) return;
+    _c.forward();
+  }
+
+  void _up() {
+    if (_c.value == 0 && !_c.isAnimating) return;
+    _c.reverse();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
+      enabled: widget.enabled,
       label: widget.semanticLabel,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => _set(true),
-        onTapUp: (_) => _set(false),
-        onTapCancel: () => _set(false),
+        onTapDown: (_) => _down(),
+        onTapUp: (_) => _up(),
+        onTapCancel: _up,
         onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        child: AnimatedScale(
-          scale: _down ? 0.92 : 1,
-          duration: const Duration(milliseconds: 120),
-          curve: Curves.easeOut,
-          child: widget.child,
-        ),
+        onLongPress: widget.onLongPress == null
+            ? null
+            : () {
+                _up();
+                widget.onLongPress!();
+              },
+        child: ScaleTransition(scale: _scale, child: widget.child),
       ),
     );
   }
@@ -1236,9 +1302,9 @@ class _GlassPopupRoute extends PopupRoute<void> {
   @override
   bool get barrierDismissible => true;
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 240);
+  Duration get transitionDuration => NeonMotion.popupIn;
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+  Duration get reverseTransitionDuration => NeonMotion.popupOut;
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
@@ -1247,23 +1313,32 @@ class _GlassPopupRoute extends PopupRoute<void> {
     final screen = mq.size;
     final right = anchor.center.dx > screen.width / 2;
     final below = anchor.center.dy < screen.height * 0.58;
+    // 1.3.6: grows from 0.9 at the anchor corner with a strong ease-out
+    // (no overshoot: a menu that just appeared should not bounce), fades
+    // in over the first half; closes faster than it opens. Reduce motion:
+    // fade only.
+    final reduced = NeonMotion.reduced(context);
     final curved = CurvedAnimation(
         parent: animation,
-        curve: Curves.easeOutBack,
-        reverseCurve: Curves.easeInCubic);
+        curve: NeonMotion.easeOut,
+        reverseCurve: Curves.easeOut);
     final fade = CurvedAnimation(
         parent: animation,
-        curve: const Interval(0, 0.6, curve: Curves.easeOut),
-        reverseCurve: Curves.easeIn);
+        curve: const Interval(0, 0.5, curve: Curves.easeOut),
+        reverseCurve: Curves.easeOut);
+    final body = RepaintBoundary(
+        child: _GlassPopupBody(s: s, title: title, items: items));
     return CustomSingleChildLayout(
       delegate: _PopupLayout(anchor: anchor, padding: mq.padding + mq.viewInsets),
       child: FadeTransition(
         opacity: fade,
-        child: ScaleTransition(
-          alignment: Alignment(right ? 1 : -1, below ? -1 : 1),
-          scale: Tween<double>(begin: 0.6, end: 1).animate(curved),
-          child: _GlassPopupBody(s: s, title: title, items: items),
-        ),
+        child: reduced
+            ? body
+            : ScaleTransition(
+                alignment: Alignment(right ? 1 : -1, below ? -1 : 1),
+                scale: Tween<double>(begin: 0.9, end: 1).animate(curved),
+                child: body,
+              ),
       ),
     );
   }
@@ -1427,7 +1502,7 @@ Future<bool> showGlassConfirm(BuildContext context, AppSettings s,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.black.withValues(alpha: 0.25),
-    transitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: NeonMotion.popupIn,
     pageBuilder: (dialogContext, _, __) {
       final dark = Theme.of(dialogContext).brightness == Brightness.dark;
       final fg = Skin.fg(dark);
@@ -1497,13 +1572,15 @@ Future<bool> showGlassConfirm(BuildContext context, AppSettings s,
         ),
       );
     },
-    transitionBuilder: (_, anim, __, child) => FadeTransition(
-      opacity: anim,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 1.08, end: 1).animate(
-            CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
-        child: child,
-      ),
+    transitionBuilder: (ctx, anim, __, child) => FadeTransition(
+      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
+      child: NeonMotion.reduced(ctx)
+          ? child
+          : ScaleTransition(
+              scale: Tween<double>(begin: 1.06, end: 1).animate(
+                  CurvedAnimation(parent: anim, curve: NeonMotion.easeOut)),
+              child: child,
+            ),
     ),
   );
   return result ?? false;
@@ -1516,6 +1593,16 @@ Future<T?> showGlassSheet<T>(BuildContext context,
     context: context,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
+    // iOS sheet curve, exits faster than it enters (1.3.6).
+    sheetAnimationStyle: NeonMotion.reduced(context)
+        ? AnimationStyle(
+            duration: NeonMotion.reducedFade,
+            reverseDuration: NeonMotion.reducedFade)
+        : const AnimationStyle(
+            duration: NeonMotion.sheetIn,
+            reverseDuration: NeonMotion.sheetOut,
+            curve: NeonMotion.drawer,
+            reverseCurve: Curves.easeOut),
     builder: (sheetContext) {
       final dark = Theme.of(sheetContext).brightness == Brightness.dark;
       return SafeArea(
@@ -1822,7 +1909,7 @@ class GlassIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Pressable(
       onTap: onTap,
       child: Stack(
         clipBehavior: Clip.none,
