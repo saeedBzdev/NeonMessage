@@ -376,6 +376,16 @@ class Strings {
       _p('Lock conversation', 'قفل گفتگو', 'قفل المحادثة');
   String get unlockConversation =>
       _p('Unlock conversation', 'بازکردن قفل گفتگو', 'فتح قفل المحادثة');
+  String get conversationLocked =>
+      _p('Conversation locked', 'گفتگو قفل است', 'المحادثة مقفلة');
+  String get chatWallpaper =>
+      _p('Chat wallpaper', 'پس‌زمینه گفتگو', 'خلفية المحادثة');
+  String get wpAppDefault =>
+      _p('App default', 'پیش‌فرض برنامه', 'افتراضي التطبيق');
+  String get chatWallpaperHint => _p(
+      'Only for this conversation',
+      'فقط برای همین گفتگو',
+      'لهذه المحادثة فقط');
   String get otpCopied => _p('OTP code copied', 'رمز کپی شد', 'تم نسخ رمز التحقق');
   String get numberCopied =>
       _p('Number copied', 'شماره کپی شد', 'تم نسخ الرقم');
@@ -661,6 +671,9 @@ class Strings {
       'Mute': 'Sessize al', 'Unmute': 'Sesi aç', 'Block': 'Engelle',
       'Unblock': 'Engeli kaldır', 'Lock conversation': 'Konuşmayı kilitle',
       'Unlock conversation': 'Konuşma kilidini aç',
+      'Chat wallpaper': 'Sohbet arka planı', 'App default': 'Uygulama varsayılanı',
+      'Only for this conversation': 'Yalnızca bu konuşma için',
+      'Conversation locked': 'Konuşma kilitli',
       'OTP code copied': 'Doğrulama kodu kopyalandı',
       'Number copied': 'Numara kopyalandı', 'Link copied': 'Bağlantı kopyalandı',
       'Open link': 'Bağlantıyı aç', 'App lock': 'Uygulama kilidi',
@@ -774,6 +787,9 @@ class Strings {
       'Mute': 'خاموش کریں', 'Unmute': 'آواز بحال کریں', 'Block': 'روکیں',
       'Unblock': 'روک ہٹائیں', 'Lock conversation': 'گفتگو مقفل کریں',
       'Unlock conversation': 'گفتگو کا قفل کھولیں',
+      'Chat wallpaper': 'گفتگو کا پس منظر', 'App default': 'ایپ کا طے شدہ',
+      'Only for this conversation': 'صرف اس گفتگو کے لیے',
+      'Conversation locked': 'گفتگو مقفل ہے',
       'OTP code copied': 'تصدیقی کوڈ نقل ہو گیا',
       'Number copied': 'نمبر نقل ہو گیا', 'Link copied': 'لنک نقل ہو گیا',
       'Open link': 'لنک کھولیں', 'App lock': 'ایپ لاک',
@@ -887,6 +903,9 @@ class Strings {
       'Mute': 'غلی کړئ', 'Unmute': 'غږ فعال کړئ', 'Block': 'بند کړئ',
       'Unblock': 'بند لرې کړئ', 'Lock conversation': 'خبرې قفل کړئ',
       'Unlock conversation': 'د خبرو قفل خلاص کړئ',
+      'Chat wallpaper': 'د خبرو شالید', 'App default': 'د اپ ډیفالټ',
+      'Only for this conversation': 'یوازې د دې خبرو لپاره',
+      'Conversation locked': 'خبرې قفل دي',
       'OTP code copied': 'د تایید کوډ کاپي شو',
       'Number copied': 'شمیره کاپي شوه', 'Link copied': 'لینک کاپي شو',
       'Open link': 'لینک خلاص کړئ', 'App lock': 'د اپلیکیشن قفل',
@@ -1000,6 +1019,9 @@ class Strings {
       'Mute': 'بێدەنگ بکە', 'Unmute': 'دەنگ بکەرەوە', 'Block': 'بلۆک بکە',
       'Unblock': 'بلۆک لاببە', 'Lock conversation': 'گفتوگۆ قوفڵ بکە',
       'Unlock conversation': 'قوفڵی گفتوگۆ بکەرەوە',
+      'Chat wallpaper': 'باکگراوندی گفتوگۆ', 'App default': 'بنەڕەتی ئەپ',
+      'Only for this conversation': 'تەنها بۆ ئەم گفتوگۆیە',
+      'Conversation locked': 'گفتوگۆ قوفڵە',
       'OTP code copied': 'کۆدی پشتڕاستکردنەوە کۆپی کرا',
       'Number copied': 'ژمارە کۆپی کرا', 'Link copied': 'بەستەر کۆپی کرا',
       'Open link': 'بەستەر بکەرەوە', 'App lock': 'قوفڵی ئەپ',
@@ -1113,6 +1135,9 @@ class Strings {
       'Mute': 'Без звука', 'Unmute': 'Включить звук', 'Block': 'Заблокировать',
       'Unblock': 'Разблокировать', 'Lock conversation': 'Заблокировать беседу',
       'Unlock conversation': 'Разблокировать беседу',
+      'Chat wallpaper': 'Фон чата', 'App default': 'Как в приложении',
+      'Only for this conversation': 'Только для этой беседы',
+      'Conversation locked': 'Беседа заблокирована',
       'OTP code copied': 'Код подтверждения скопирован',
       'Number copied': 'Номер скопирован', 'Link copied': 'Ссылка скопирована',
       'Open link': 'Открыть ссылку', 'App lock': 'Блокировка приложения',
@@ -1226,6 +1251,9 @@ class Strings {
       'Mute': 'Stumm schalten', 'Unmute': 'Stummschaltung aufheben', 'Block': 'Blockieren',
       'Unblock': 'Blockierung aufheben', 'Lock conversation': 'Unterhaltung sperren',
       'Unlock conversation': 'Unterhaltung entsperren',
+      'Chat wallpaper': 'Chat-Hintergrund', 'App default': 'App-Standard',
+      'Only for this conversation': 'Nur für diese Unterhaltung',
+      'Conversation locked': 'Unterhaltung gesperrt',
       'OTP code copied': 'Bestätigungscode kopiert',
       'Number copied': 'Nummer kopiert', 'Link copied': 'Link kopiert',
       'Open link': 'Link öffnen', 'App lock': 'App-Sperre',
@@ -1339,6 +1367,9 @@ class Strings {
       'Mute': 'Mettre en sourdine', 'Unmute': 'Réactiver le son', 'Block': 'Bloquer',
       'Unblock': 'Débloquer', 'Lock conversation': 'Verrouiller la conversation',
       'Unlock conversation': 'Déverrouiller la conversation',
+      'Chat wallpaper': 'Fond de la discussion', 'App default': 'Par défaut de l\'app',
+      'Only for this conversation': 'Uniquement pour cette conversation',
+      'Conversation locked': 'Conversation verrouillée',
       'OTP code copied': 'Code de vérification copié',
       'Number copied': 'Numéro copié', 'Link copied': 'Lien copié',
       'Open link': 'Ouvrir le lien', 'App lock': 'Verrouillage de l’application',

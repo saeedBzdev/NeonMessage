@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.7 — 2026-12-18
+
+### New
+- **Per-conversation wallpaper.** In a chat, tap the contact button at the top › **Chat wallpaper** and pick App default, iOS 26, Plain white, Light grey, Dark, Aurora or a picture from your gallery. It applies to that conversation only and is kept across restarts (and in backups). A Dark wallpaper on one chat runs that chat in dark mode, a white or grey one in light mode, so bubbles always stay readable. *App default* removes it again.
+
+### Fixed
+- **Locked conversations:** unlocking a chat from a menu now asks for its PIN (before, anyone holding the phone could remove the lock). A locked chat no longer shows its last message in the conversation list, cannot be found by its text in search, and its notifications show only the sender with a generic text and no Copy code button.
+- **Locks no longer disappear** when Android gives the conversation a new thread id (for example a chat started from Contacts, or after a restore). New locks follow the phone number; locks made by 1.3.6 keep working.
+- **Block and Mute now silence notifications.** Before, a blocked or muted number still produced a notification for every message.
+- **Custom wallpaper picture:** picking a new picture no longer deletes the current one before the copy succeeds, so a failed pick cannot leave the app without its wallpaper; the app picture and each chat's picture are stored separately.
+
+فارسی: نسخهٔ ۱.۳.۷ — حالا هر گفتگو می‌تواند پس‌زمینهٔ خودش را داشته باشد: داخل چت روی دکمهٔ مخاطب بالای صفحه بزنید › «پس‌زمینه گفتگو» و پیش‌فرض برنامه، iOS 26، سفید ساده، خاکستری روشن، تیره، شفق نئونی یا یک عکس از گالری را انتخاب کنید. پس‌زمینهٔ تیره آن گفتگو را تیره و سفید/خاکستری آن را روشن نمایش می‌دهد تا پیام‌ها همیشه خوانا باشند.
+فارسی: رفع باگ‌ها: برداشتن قفل گفتگو حالا پین می‌خواهد؛ گفتگوی قفل‌شده متن آخرش را در لیست، جستجو و اعلان نشان نمی‌دهد؛ قفل‌ها با تغییر شناسهٔ گفتگو از بین نمی‌روند؛ شماره‌های مسدود یا بی‌صدا دیگر اعلان نمی‌دهند؛ انتخاب عکس پس‌زمینه دیگر قبل از کپی موفق، عکس قبلی را پاک نمی‌کند.
+
+versionCode 12 — installs over 1.3.6 (code 11) and earlier (same signing key).
+
 ## 1.3.6 — 2026-12-15
 
 Performance and animation smoothness (GitHub issue #1). The look is unchanged: same Liquid Glass chrome, skins, wallpapers, colours and layout. No new permissions, no new libraries.

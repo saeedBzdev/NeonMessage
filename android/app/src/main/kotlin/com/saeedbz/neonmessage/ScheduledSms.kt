@@ -144,7 +144,7 @@ internal object ScheduledSms {
                 "ar" -> "لم يتم إرسال الرسالة المجدولة"
                 else -> "Scheduled message was not sent"
             }
-            SmsNotifier.notifyIncoming(context, item.address, body)
+            SmsNotifier.notifyIncoming(context, item.address, body, incoming = false)
         }
     }
 

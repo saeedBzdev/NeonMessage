@@ -153,7 +153,10 @@ class NeonScrollBehavior extends MaterialScrollBehavior {
 
 class Wallpaper extends StatelessWidget {
   final AppSettings s;
-  const Wallpaper({super.key, required this.s});
+  /// A conversation's address: paints that chat's own wallpaper when it
+  /// has one, otherwise the app wallpaper.
+  final String? chat;
+  const Wallpaper({super.key, required this.s, this.chat});
 
   @override
   Widget build(BuildContext context) {
@@ -162,9 +165,9 @@ class Wallpaper extends StatelessWidget {
     final width = MediaQuery.sizeOf(context).width;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     return RepaintBoundary(
-      child: preset(s.wallpaper, dark,
+      child: preset(chat == null ? s.wallpaper : s.wallpaperFor(chat!), dark,
           accent: s.accent,
-          path: s.wallpaperPath,
+          path: chat == null ? s.wallpaperPath : s.wallpaperPathFor(chat!),
           cacheWidth: (width * dpr).round()),
     );
   }
@@ -247,6 +250,109 @@ class Wallpaper extends StatelessWidget {
         c4: const Color(0xFF30D158).withValues(alpha: dark ? 0.24 : 0.26),
       ),
       child: const SizedBox.expand(),
+    );
+  }
+}
+
+/// One wallpaper choice: a 62x100 preview with its label; used by the
+/// per-conversation wallpaper sheet.
+class WallpaperTile extends StatelessWidget {
+  final AppSettings s;
+  final bool dark;
+  final String label;
+  final bool selected;
+  final Widget? preview;
+  final IconData? icon;
+  final VoidCallback onTap;
+  const WallpaperTile(
+      {super.key,
+      required this.s,
+      required this.dark,
+      required this.label,
+      required this.selected,
+      required this.onTap,
+      this.preview,
+      this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPreview = preview != null;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 10),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Column(
+            children: [
+              Container(
+                width: 62,
+                height: 100,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                      color: selected ? s.accent : Skin.hairline(dark),
+                      width: selected ? 2.4 : 1),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(color: Skin.cardFill(dark)),
+                      if (hasPreview) RepaintBoundary(child: preview!),
+                      if (icon != null)
+                        Center(
+                          child: Icon(icon,
+                              color: hasPreview
+                                  ? Colors.white
+                                  : Skin.secondary(dark),
+                              shadows: hasPreview
+                                  ? const [
+                                      Shadow(
+                                          color: Colors.black54,
+                                          blurRadius: 6)
+                                    ]
+                                  : null),
+                        ),
+                      if (selected)
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                  color: s.accent, shape: BoxShape.circle),
+                              child: const Icon(Icons.check_rounded,
+                                  size: 14, color: Colors.white),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: 66,
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: selected ? s.accent : Skin.secondary(dark),
+                        fontSize: 11.5,
+                        fontWeight:
+                            selected ? FontWeight.w800 : FontWeight.w600)),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -69,6 +69,7 @@ class MainActivity : FlutterActivity() {
     private var pendingFontResult: MethodChannel.Result? = null
     private var smsChannelRef: MethodChannel? = null
     private var pendingWallpaperResult: MethodChannel.Result? = null
+    private var pendingWallpaperSlot: String? = null
     private var smsObserver: ContentObserver? = null
     private var pendingAttachResult: MethodChannel.Result? = null
     private var pendingCompose: Map<String, Any?>? = null
@@ -397,7 +398,9 @@ class MainActivity : FlutterActivity() {
         }
         if (requestCode == REQUEST_CODE_PICK_WALLPAPER) {
             val result = pendingWallpaperResult
+            val slot = pendingWallpaperSlot
             pendingWallpaperResult = null
+            pendingWallpaperSlot = null
             val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
             if (result == null) return
             if (uri == null) {
@@ -405,13 +408,13 @@ class MainActivity : FlutterActivity() {
                 return
             }
             Thread {
-                val copied = copyPickedWallpaper(uri)
+                val copied = copyPickedWallpaper(uri, slot)
                 runOnUiThread { result.success(copied) }
             }.start()
         }
     }
 
-    private fun pickWallpaper(result: MethodChannel.Result) {
+    private fun pickWallpaper(slot: String?, result: MethodChannel.Result) {
         if (pendingWallpaperResult != null) {
             result.error("BUSY", "A wallpaper pick is already in progress", null)
             return
@@ -421,24 +424,39 @@ class MainActivity : FlutterActivity() {
             type = "image/*"
         }
         pendingWallpaperResult = result
+        pendingWallpaperSlot = slot?.takeIf { it.isNotEmpty() }
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_CODE_PICK_WALLPAPER)
         } catch (e: Exception) {
             pendingWallpaperResult = null
+            pendingWallpaperSlot = null
             result.success(null)
         }
     }
 
-    /** Copy a picked image into filesDir/wallpapers/ (old ones removed). */
-    private fun copyPickedWallpaper(uri: Uri): Map<String, Any?>? {
+    /**
+     * Copy a picked image into filesDir/wallpapers/. The app wallpaper is
+     * wallpaper_<time>.img; a conversation's is chat_<sha1(address)>_<time>.img.
+     * Only the same slot's previous file is removed, so picking one chat's
+     * wallpaper never deletes the app's or another chat's image.
+     */
+    private fun copyPickedWallpaper(uri: Uri, slot: String?): Map<String, Any?>? {
         return try {
             val dir = File(filesDir, "wallpapers")
             if (!dir.exists()) dir.mkdirs()
-            dir.listFiles()?.forEach { it.delete() }
-            val dest = File(dir, "wallpaper_${System.currentTimeMillis()}.img")
+            val prefix = if (slot == null) "wallpaper_" else {
+                val md = java.security.MessageDigest.getInstance("SHA-1")
+                "chat_" + md.digest(slot.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) } + "_"
+            }
+            val dest = File(dir, "$prefix${System.currentTimeMillis()}.img")
             val input = contentResolver.openInputStream(uri) ?: return null
             input.use { stream -> dest.outputStream().use { out -> stream.copyTo(out) } }
+            // Remove the slot's older files only after the new copy worked.
+            dir.listFiles()?.forEach {
+                if (it.name.startsWith(prefix) && it.name != dest.name) it.delete()
+            }
             mapOf<String, Any?>("path" to dest.absolutePath)
         } catch (e: Exception) {
             null
@@ -1607,7 +1625,7 @@ class MainActivity : FlutterActivity() {
                         clearPin(prefs, call.argument<String>("scope"))
                     )
                     "pickFont" -> pickFont(result)
-                    "pickWallpaper" -> pickWallpaper(result)
+                    "pickWallpaper" -> pickWallpaper(call.argument<String>("slot"), result)
                     "playSendSound" -> result.success(
                         SendSound.play(this, call.argument<String>("name"))
                     )

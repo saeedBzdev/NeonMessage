@@ -13,7 +13,7 @@
 - 📱 **Real default SMS/MMS app** — reads, receives and sends your real text messages once it is set as the default SMS app (Android's SMS role), with all the receivers and services Android requires.
 - 🫧 **iOS 26 liquid-glass UI** — floating glass header pill and bottom dock with backdrop blur and specular highlights, and **3 skins**: Liquid Glass, Minimal and Neon.
 - ⚡ **Smooth by design** — one quick iOS slide for every screen, bubbles that rise in only when a message is sent or received, no rebuilds while the keyboard moves, subtle press feedback on every glass control, and the screen's highest refresh rate (90 / 120 / 144 Hz) where the phone allows it. *Remove animations* is respected.
-- 🖼️ **Wallpapers** — iOS 26, plain white, light grey, dark, aurora, or any picture from your gallery.
+- 🖼️ **Wallpapers** — iOS 26, plain white, light grey, dark, aurora, or any picture from your gallery, for the whole app or **per conversation** (tap the contact button in a chat › Chat wallpaper).
 - 🎨 **4 app icons** — blue, purple, dark and green, switchable from Settings › Display.
 - ✅ **Sent and delivered ticks** — clock while sending, ✓ Sent, ✓✓ Delivered (with delivery reports on) and a red ! for failed messages, tap to retry.
 - 🔊 **Send sounds** — Swoosh, Pop, Bubble, Chime or Glass (original synthesized sounds), or Off; silent / Do Not Disturb is respected.
@@ -25,7 +25,7 @@
 - 👉 **Swipe actions** — swipe a conversation to Pin / Mark as read or unread, or the other way to Archive / Delete (mirrored in RTL).
 - 💾 **Offline backup & restore** — Settings › Backup writes all SMS and MMS (with attachments) plus your settings into one .zip file you pick, and restores it with duplicate detection.
 - 📶 **Dual SIM** — choose the SIM card when sending; replies from a notification go out on the SIM the message arrived on.
-- 🔐 **PIN lock** — for the whole app and for individual conversations (only a salted hash is stored, never the PIN).
+- 🔐 **PIN lock** — for the whole app and for individual conversations; a locked chat hides its text in the list, in search and in notifications, and unlocking it asks for the PIN (only a salted hash is stored, never the PIN).
 - 🛡️ **Spam and OTP filters** — All / Unread / Codes / Spam filters, with one-time codes, phone numbers and links detected and tappable.
 - 🌍 **10 languages** — English, Persian (full RTL), Arabic, Turkish, Urdu, Pashto, Central Kurdish, Russian, German and French.
 - Also: trash with restore, blocked contacts, bubble styles, font and font-size choice, Gregorian / Solar Hijri / Lunar Hijri dates, light / dark / system theme.

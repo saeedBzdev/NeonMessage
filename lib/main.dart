@@ -526,8 +526,6 @@ class SettingsBridge {
     }
   }
 
-  /// Native image picker for a custom wallpaper. Kotlin copies the picked
-  /// image into app storage and returns {path}; null when cancelled.
   /// Launcher icon variant (blue | purple | dark | green), read from the
   /// enabled activity-alias.
   static Future<String?> getAppIcon() async {
@@ -552,10 +550,14 @@ class SettingsBridge {
     }
   }
 
-  static Future<String?> pickWallpaper() async {
+  /// Native image picker for a custom wallpaper. Kotlin copies the picked
+  /// image into app storage and returns {path}; null when cancelled.
+  /// [slot] is a conversation's address for a per-chat wallpaper; each
+  /// slot (and the app wallpaper) keeps its own file.
+  static Future<String?> pickWallpaper({String? slot}) async {
     try {
-      final raw =
-          await _bridge.invokeMapMethod<String, Object?>('pickWallpaper');
+      final raw = await _bridge.invokeMapMethod<String, Object?>(
+          'pickWallpaper', {if (slot != null) 'slot': slot});
       final path = '${raw?['path'] ?? ''}';
       return path.isEmpty ? null : path;
     } on PlatformException {
@@ -652,6 +654,9 @@ class AppSettings extends ChangeNotifier {
   Set<String> archivedAddresses = {};
   Set<String> mutedAddresses = {};
   Set<String> spamAddresses = {};
+  /// Per-conversation wallpaper (keyed by address like the flags above):
+  /// address -> {id, path}. A missing entry means "use the app wallpaper".
+  Map<String, ({String id, String path})> chatWallpapers = {};
 
   static const wallpapers = ['ios26', 'white', 'grey', 'dark', 'aurora'];
 
@@ -777,6 +782,7 @@ class AppSettings extends ChangeNotifier {
     archivedAddresses = _decodeSet(m['archivedAddresses']);
     mutedAddresses = _decodeSet(m['mutedAddresses']);
     spamAddresses = _decodeSet(m['spamAddresses']);
+    chatWallpapers = _decodeChatWallpapers(m['chatWallpapers']);
     GlassIcon.theme = iconTheme;
     GlassIcon.scale = iconScale;
     if (customFontPath.isNotEmpty) {
@@ -798,6 +804,25 @@ class AppSettings extends ChangeNotifier {
       }
     }
     return [];
+  }
+
+  static Map<String, ({String id, String path})> _decodeChatWallpapers(
+      Object? raw) {
+    final out = <String, ({String id, String path})>{};
+    if (raw is! String || raw.isEmpty) return out;
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return out;
+      m.forEach((k, v) {
+        if (v is! Map) return;
+        final id = '${v['id'] ?? ''}';
+        final path = '${v['path'] ?? ''}';
+        if (id == 'custom' ? path.isNotEmpty : wallpapers.contains(id)) {
+          out['$k'] = (id: id, path: path);
+        }
+      });
+    } catch (_) {}
+    return out;
   }
 
   static Set<String> _decodeSet(Object? raw) {
@@ -975,6 +1000,70 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- Per-conversation wallpaper ----
+
+  bool hasChatWallpaper(String address) => chatWallpapers.containsKey(address);
+
+  /// Wallpaper id a conversation paints: its own, else the app's.
+  String wallpaperFor(String address) =>
+      chatWallpapers[address]?.id ?? wallpaper;
+
+  String wallpaperPathFor(String address) {
+    final own = chatWallpapers[address];
+    return own == null ? wallpaperPath : own.path;
+  }
+
+  /// Theme mode inside a conversation. Mirrors [effectiveThemeMode] but
+  /// uses the conversation's own wallpaper, so a Dark wallpaper on one chat
+  /// never shows light-theme bubbles on black.
+  ThemeMode themeModeFor(String address) {
+    final own = chatWallpapers[address];
+    if (own == null) return effectiveThemeMode;
+    if (skin == 2) return ThemeMode.dark;
+    if (own.id == 'white' || own.id == 'grey') return ThemeMode.light;
+    if (own.id == 'dark') return ThemeMode.dark;
+    return themeMode;
+  }
+
+  void _persistChatWallpapers() {
+    SettingsBridge.save(
+        'chatWallpapers',
+        jsonEncode({
+          for (final e in chatWallpapers.entries)
+            e.key: {'id': e.value.id, 'path': e.value.path},
+        }));
+    notifyListeners();
+  }
+
+  /// Deletes a chat's picked image once nothing uses it any more.
+  void _dropChatImage(String path) {
+    if (path.isEmpty || path == wallpaperPath) return;
+    if (chatWallpapers.values.any((w) => w.path == path)) return;
+    try {
+      io.File(path).deleteSync();
+    } catch (_) {}
+  }
+
+  void setChatWallpaper(String address, String id, {String path = ''}) {
+    if (address.isEmpty) return;
+    if (id == 'custom' ? path.isEmpty : !wallpapers.contains(id)) return;
+    final old = chatWallpapers[address];
+    chatWallpapers = {
+      ...chatWallpapers,
+      address: (id: id, path: id == 'custom' ? path : ''),
+    };
+    _persistChatWallpapers();
+    if (old != null && old.path != path) _dropChatImage(old.path);
+  }
+
+  void clearChatWallpaper(String address) {
+    final old = chatWallpapers[address];
+    if (old == null) return;
+    chatWallpapers = {...chatWallpapers}..remove(address);
+    _persistChatWallpapers();
+    _dropChatImage(old.path);
+  }
+
   /// Copies the persisted per-address flags onto a thread.
   void applyFlags(SmsThread th) {
     th.pinned = pinnedAddresses.contains(th.address);
@@ -984,6 +1073,18 @@ class AppSettings extends ChangeNotifier {
 
   bool isSpam(SmsThread th) =>
       th.category == SmsCategory.spam || spamAddresses.contains(th.address);
+
+  /// PIN scope of a locked conversation, or null when it is not locked.
+  /// Older versions keyed locks by provider thread id ('t123'); new locks
+  /// use the address ('addr:+98...') so they survive the thread id
+  /// changing (a chat started from Contacts, a restore, a provider reset).
+  String? lockScopeOf(SmsThread th) {
+    if (lockedThreadIds.contains(th.id)) return th.id;
+    final k = 'addr:${th.address}';
+    return lockedThreadIds.contains(k) ? k : null;
+  }
+
+  bool isLocked(SmsThread th) => lockScopeOf(th) != null;
 
   void toggleThreadLocked(String threadId) {
     final next = {...lockedThreadIds};
@@ -1551,14 +1652,40 @@ SmsThread threadFor(List<SmsThread> threads,
   return created;
 }
 
+/// Locks a conversation (setting its PIN first when it has none) or, after
+/// the PIN is entered, unlocks it. Unlocking used to need no PIN, so anyone
+/// holding the phone could remove a lock from the menu.
+Future<void> toggleConversationLock(
+    BuildContext context, AppSettings s, SmsThread thread) async {
+  final scope = s.lockScopeOf(thread);
+  if (scope != null) {
+    final ok = await Navigator.of(context).push<bool>(NeonPageRoute(
+      builder: (_) => PinGatePage(
+          settings: s, scope: scope, title: thread.displayName),
+    ));
+    if (ok != true) return;
+    s.toggleThreadLocked(scope);
+    return;
+  }
+  final key = 'addr:${thread.address}';
+  if (!await SettingsBridge.hasPin(key)) {
+    if (!context.mounted) return;
+    final pin = await showSetPinDialog(context, s);
+    if (pin == null) return;
+    await SettingsBridge.setPin(key, pin);
+  }
+  s.toggleThreadLocked(key);
+}
+
 Future<void> openConversation(
     BuildContext context, AppSettings s, SmsThread thread,
     {String initialText = ''}) async {
-  if (s.lockedThreadIds.contains(thread.id)) {
+  final lockScope = s.lockScopeOf(thread);
+  if (lockScope != null) {
     final ok = await Navigator.of(context).push<bool>(
       NeonPageRoute(
         builder: (_) => PinGatePage(
-            settings: s, scope: thread.id, title: thread.displayName),
+            settings: s, scope: lockScope, title: thread.displayName),
       ),
     );
     if (ok != true || !context.mounted) return;

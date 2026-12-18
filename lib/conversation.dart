@@ -861,8 +861,33 @@ class _ConversationPageState extends State<ConversationPage> {
 
   // ---- Build ----
 
+  /// Cached theme for a conversation whose own wallpaper needs the other
+  /// brightness (e.g. a Dark wallpaper while the app runs light).
+  ThemeData? _chatTheme;
+  String _chatThemeKey = '';
+
   @override
   Widget build(BuildContext context) {
+    final appTheme = Theme.of(context);
+    final want = switch (s.themeModeFor(widget.thread.address)) {
+      ThemeMode.light => Brightness.light,
+      ThemeMode.dark => Brightness.dark,
+      ThemeMode.system => MediaQuery.platformBrightnessOf(context),
+    };
+    if (want == appTheme.brightness) return _build(context);
+    final key = '${s.accent.toARGB32()}|${s.effectiveFont}|$want';
+    if (_chatTheme == null || _chatThemeKey != key) {
+      _chatThemeKey = key;
+      _chatTheme = appTheme.copyWith(
+        brightness: want,
+        colorScheme:
+            ColorScheme.fromSeed(seedColor: s.accent, brightness: want),
+      );
+    }
+    return Theme(data: _chatTheme!, child: Builder(builder: _build));
+  }
+
+  Widget _build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final t = s.t;
     final fg = Skin.fg(dark);
@@ -889,7 +914,8 @@ class _ConversationPageState extends State<ConversationPage> {
         body: GlassScope(
             child: Stack(
           children: [
-            Positioned.fill(child: Wallpaper(s: s)),
+            Positioned.fill(
+                child: Wallpaper(s: s, chat: thread.address)),
             Positioned(
               left: 0,
               top: 0,
@@ -1761,7 +1787,7 @@ class _ConversationPageState extends State<ConversationPage> {
   void _detailsMenu(BuildContext btnContext) {
     final t = s.t;
     final thread = widget.thread;
-    final locked = s.lockedThreadIds.contains(thread.id);
+    final locked = s.isLocked(thread);
     final blocked = s.blockedAddresses.contains(thread.address);
     final spam = s.isSpam(thread);
     final box = btnContext.findRenderObject();
@@ -1816,15 +1842,14 @@ class _ConversationPageState extends State<ConversationPage> {
         icon: locked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
         label: locked ? t.unlockConversation : t.lockConversation,
         onTap: () async {
-          if (!locked && !await SettingsBridge.hasPin(thread.id)) {
-            if (!mounted) return;
-            final pin = await showSetPinDialog(context, s);
-            if (pin == null) return;
-            await SettingsBridge.setPin(thread.id, pin);
-          }
-          s.toggleThreadLocked(thread.id);
+          await toggleConversationLock(context, s, thread);
           if (mounted) setState(() {});
         },
+      ),
+      GlassMenuItem(
+        icon: Icons.wallpaper_rounded,
+        label: t.chatWallpaper,
+        onTap: _chatWallpaperSheet,
       ),
       GlassMenuItem(
         dividerBefore: true,
@@ -1837,6 +1862,119 @@ class _ConversationPageState extends State<ConversationPage> {
         },
       ),
     ]);
+  }
+
+  /// Picker for this conversation's own wallpaper: App default, the
+  /// presets, or an image from the gallery. Applies at once.
+  Future<void> _chatWallpaperSheet() async {
+    final address = widget.thread.address;
+    if (address.isEmpty) return;
+    await showGlassSheet<void>(context, builder: (sheetContext, dark) {
+      return StatefulBuilder(builder: (context, setSheet) {
+        final t = s.t;
+        final own = s.chatWallpapers[address];
+        void apply(void Function() change) {
+          change();
+          setSheet(() {});
+          if (mounted) setState(() {});
+        }
+
+        Future<void> pickImage() async {
+          final path = await SettingsBridge.pickWallpaper(slot: address);
+          if (path == null) return;
+          PaintingBinding.instance.imageCache.clear();
+          apply(() => s.setChatWallpaper(address, 'custom', path: path));
+        }
+
+        String name(String id) => switch (id) {
+              'white' => t.wpWhite,
+              'grey' => t.wpGrey,
+              'dark' => t.wpDark,
+              'aurora' => t.wpAurora,
+              _ => t.wpIos26,
+            };
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(0, 16, 0, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Text(t.chatWallpaper,
+                    style: TextStyle(
+                        color: Skin.fg(dark),
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(height: 2),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                child: Text(t.chatWallpaperHint,
+                    style: TextStyle(
+                        color: Skin.secondary(dark), fontSize: 13)),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 126,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  children: [
+                    WallpaperTile(
+                      s: s,
+                      dark: dark,
+                      label: t.wpAppDefault,
+                      selected: own == null,
+                      icon: Icons.phone_android_rounded,
+                      preview: Wallpaper.preset(s.wallpaper, dark,
+                          accent: s.accent,
+                          path: s.wallpaperPath,
+                          cacheWidth: 160),
+                      onTap: () =>
+                          apply(() => s.clearChatWallpaper(address)),
+                    ),
+                    for (final id in AppSettings.wallpapers)
+                      WallpaperTile(
+                        s: s,
+                        dark: dark,
+                        label: name(id),
+                        selected: own?.id == id,
+                        preview: Wallpaper.preset(
+                            id,
+                            switch (id) {
+                              'dark' => true,
+                              'white' || 'grey' => Skin.neon,
+                              _ => dark,
+                            },
+                            accent: s.accent),
+                        onTap: () =>
+                            apply(() => s.setChatWallpaper(address, id)),
+                      ),
+                    WallpaperTile(
+                      s: s,
+                      dark: dark,
+                      label: t.wpGallery,
+                      selected: own?.id == 'custom',
+                      icon: Icons.photo_library_outlined,
+                      preview: own?.id == 'custom'
+                          ? Image.file(io.File(own!.path),
+                              fit: BoxFit.cover,
+                              cacheWidth: 160,
+                              gaplessPlayback: true,
+                              errorBuilder: (_, __, ___) =>
+                                  const SizedBox.shrink())
+                          : null,
+                      onTap: pickImage,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      });
+    });
   }
 
   void _pickSim() {

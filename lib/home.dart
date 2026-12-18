@@ -414,7 +414,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       };
       if (!byFilter) return false;
       if (q.isEmpty) return true;
-      final lastText = th.messages.isEmpty ? '' : th.last.text.toLowerCase();
+      // A locked chat is found by name or number only, never by its text.
+      final lastText = th.messages.isEmpty || s.isLocked(th)
+          ? ''
+          : th.last.text.toLowerCase();
       return th.displayName.toLowerCase().contains(q) ||
           th.address.contains(q) ||
           lastText.contains(q);
@@ -510,7 +513,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
 
   void _threadMenu(SmsThread thread) {
     final t = s.t;
-    final locked = s.lockedThreadIds.contains(thread.id);
+    final locked = s.isLocked(thread);
     final blocked = s.blockedAddresses.contains(thread.address);
     final spam = s.isSpam(thread);
     showGlassMenu(context, s, title: thread.displayName, items: [
@@ -564,13 +567,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         icon: locked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
         label: locked ? t.unlockConversation : t.lockConversation,
         onTap: () async {
-          if (!locked && !await SettingsBridge.hasPin(thread.id)) {
-            if (!mounted) return;
-            final pin = await showSetPinDialog(context, s);
-            if (pin == null) return;
-            await SettingsBridge.setPin(thread.id, pin);
-          }
-          s.toggleThreadLocked(thread.id);
+          await toggleConversationLock(context, s, thread);
           if (mounted) setState(() {});
         },
       ),
@@ -955,15 +952,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     final fg = Skin.fg(dark);
     final grey = Skin.secondary(dark);
     final unread = th.unread > 0;
-    final preview =
-        th.messages.isEmpty ? '' : th.last.text.replaceAll('\n', ' ');
+    // A locked chat never shows its text on the list (1.3.7 fix).
+    final locked = s.isLocked(th);
+    final preview = th.messages.isEmpty
+        ? ''
+        : locked
+            ? s.t.conversationLocked
+            : th.last.text.replaceAll('\n', ' ');
     final time = th.messages.isEmpty
         ? ''
         : (th.last.date > 0
             ? formatSmsDate(th.last.date, s.t, dateFormat: s.dateFormat)
             : th.last.time);
     final radius = BorderRadius.circular(s.cardRadius.clamp(0.0, 32.0));
-    final draft = drafts.of(th.address);
+    final draft = locked ? null : drafts.of(th.address);
     final draftColor = dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
     return RepaintBoundary(
       child: Padding(

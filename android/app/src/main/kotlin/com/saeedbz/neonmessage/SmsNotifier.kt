@@ -113,14 +113,25 @@ internal object SmsNotifier {
         subId: Int = -1,
         withActions: Boolean = false,
         timestamp: Long = System.currentTimeMillis(),
-        otpCode: String? = null
+        otpCode: String? = null,
+        incoming: Boolean = true
     ) {
         try {
             val prefs =
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             if (!prefs.booleanPref("notifMessages", true)) return
 
+            // Per-chat flags the Dart side keeps (1.3.7 fix: Block and Mute
+            // used to change nothing here, and a locked chat showed its
+            // text and OTP button in the notification).
+            if (incoming) {
+                if (listedIn(prefs, "blockedAddresses", title)) return
+                if (listedIn(prefs, "mutedAddresses", title)) return
+            }
+            val chatLocked = incoming && isChatLocked(prefs, title, threadId)
+            // A locked chat is always redacted like "sender only".
             val lockScreenMode = prefs.intPref("lockScreenMode", 0)
+                .let { if (chatLocked && it == 0) 1 else it }
             val genericBody = genericBody(prefs.stringPref("language", "en"))
             val notifSound = prefs.booleanPref("notifSound", true)
             val notifVibrate = prefs.booleanPref("notifVibrate", false)
@@ -271,6 +282,38 @@ internal object SmsNotifier {
 
     // Pref reads that tolerate a wrong stored type (Dart ints can arrive
     // as Int or Long; a hand-edited pref should never crash a receiver).
+
+    /** Last 10 digits for phone numbers, lower-case text for short codes. */
+    internal fun addressKey(a: String): String {
+        val digits = a.filter { it.isDigit() }
+        return if (digits.length >= 7) digits.takeLast(10) else a.trim().lowercase()
+    }
+
+    /** Dart stores these sets as a JSON string array of addresses. */
+    private fun jsonList(prefs: SharedPreferences, key: String): List<String> = try {
+        val raw = prefs.stringPref(key, "")
+        if (raw.isEmpty()) emptyList() else {
+            val arr = org.json.JSONArray(raw)
+            List(arr.length()) { arr.optString(it) }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    internal fun listedIn(prefs: SharedPreferences, key: String, address: String): Boolean {
+        val k = addressKey(address)
+        if (k.isEmpty()) return false
+        return jsonList(prefs, key).any { addressKey(it) == k }
+    }
+
+    /** Locks are "addr:<address>" (1.3.7) or the old "t<threadId>". */
+    private fun isChatLocked(prefs: SharedPreferences, address: String, threadId: Long): Boolean {
+        val k = addressKey(address)
+        return jsonList(prefs, "lockedThreadIds").any {
+            (threadId > 0 && it == "t$threadId") ||
+                (it.startsWith("addr:") && k.isNotEmpty() && addressKey(it.removePrefix("addr:")) == k)
+        }
+    }
 
     private fun SharedPreferences.booleanPref(key: String, default: Boolean): Boolean =
         try {

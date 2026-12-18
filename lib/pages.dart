@@ -414,7 +414,7 @@ class _ContactsPageState extends State<ContactsPage> {
   void _menu(SmsContact contact) {
     final t = s.t;
     final thread = _threadOf(contact);
-    final locked = s.lockedThreadIds.contains(thread.id);
+    final locked = s.isLocked(thread);
     final blocked = s.blockedAddresses.contains(contact.number);
     showGlassMenu(context, s, title: contact.name, items: [
       GlassMenuItem(
@@ -447,13 +447,7 @@ class _ContactsPageState extends State<ContactsPage> {
         icon: locked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
         label: locked ? t.unlockConversation : t.lockConversation,
         onTap: () async {
-          if (!locked && !await SettingsBridge.hasPin(thread.id)) {
-            if (!mounted) return;
-            final pin = await showSetPinDialog(context, s);
-            if (pin == null) return;
-            await SettingsBridge.setPin(thread.id, pin);
-          }
-          s.toggleThreadLocked(thread.id);
+          await toggleConversationLock(context, s, thread);
           if (mounted) setState(() {});
         },
       ),
