@@ -1,6 +1,10 @@
-# Neon Message 🫧
+# NeonMessage — SMS & MMS App for Android · نئون مسیج 🫧
 
-**An iOS 26 "liquid glass" SMS app for Android — a full replacement for the stock Messages app, built with Flutter and Kotlin.**
+**NeonMessage — SMS & MMS App for Android:** an iOS 26 "liquid glass" SMS app for Android — a full replacement for the stock Messages app, built with Flutter and Kotlin.
+
+**نئون مسیج (NeonMessage) — برنامهٔ پیامک اندروید:** یک برنامهٔ پیامک iOS 26 با طراحی شیشه‌ای برای اندروید — جایگزین کامل برنامهٔ پیامک پیش‌فرض، ساخته‌شده با Flutter و Kotlin.
+
+🌐 **Website / وب‌سایت:** [saeedbzdev.cv/neon-message](https://saeedbzdev.cv/neon-message/) · [saeedbzdev.github.io](https://saeedbzdev.github.io/)
 
 <p align="center">
   <img src="screenshots/home.png" width="250" alt="Conversation list" />
