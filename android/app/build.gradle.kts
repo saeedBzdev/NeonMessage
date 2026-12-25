@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -50,8 +52,8 @@ android {
                             "sign with the debug key for local testing only."
                     )
                 }
-                val keystoreProps = java.util.Properties().apply {
-                    keystorePropsFile.inputStream().use { load(it) }
+                val keystoreProps = Properties().also { props ->
+                    keystorePropsFile.inputStream().use { ins -> props.load(ins) }
                 }
                 fun prop(name: String): String =
                     keystoreProps.getProperty(name)
