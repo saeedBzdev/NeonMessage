@@ -42,10 +42,10 @@ jobs:
           fi
           echo "$KS" | base64 -d > "$RUNNER_TEMP/neonmessage-release.jks"
           cat > android/key.properties <<EOF
-          storePassword=$KS_PASS
-          keyPassword=$KEY_PASS
-          keyAlias=$KEY_ALIAS
-          storeFile=$RUNNER_TEMP/neonmessage-release.jks
+          key.store=$RUNNER_TEMP/neonmessage-release.jks
+          key.store.password=$KS_PASS
+          key.alias=$KEY_ALIAS
+          key.alias.password=$KEY_PASS
           EOF
 
       - name: Analyze
