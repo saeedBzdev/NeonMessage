@@ -7,3 +7,5 @@ android/local.properties
 android/key.properties
 *.keystore
 *.jks
+
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
