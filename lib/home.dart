@@ -875,7 +875,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
-          height: 36,
+          height: 44,
           padding: EdgeInsets.symmetric(
               horizontal: style == 'icon' ? 14 : 12),
           decoration: BoxDecoration(
@@ -898,13 +898,15 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 if (style == 'both') const SizedBox(width: 6),
               ],
               if (style != 'icon')
-                Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: selected ? s.accent : grey)),
+                ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 84),
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: selected ? s.accent : grey))),
               if (badge > 0) ...[
                 SizedBox(width: style == 'icon' ? 5 : 6),
                 Container(

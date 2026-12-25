@@ -680,12 +680,11 @@ class AppSettings extends ChangeNotifier {
     'contacts',
   ];
 
-  /// The folders shown in the home tab bar, in their saved order.
-  List<HomeFolder> get folders {
+  /// Every folder (hidden ones included), in their saved order — used by the
+  /// settings page so hidden folders keep their position and switch.
+  List<HomeFolder> get allFolders {
     final all = [
-      for (final id in defaultFolderIds)
-        if (!hiddenFolders.contains(id))
-          HomeFolder(_folderKindOf(id), id: id),
+      for (final id in defaultFolderIds) HomeFolder(_folderKindOf(id), id: id),
       ...customFolders,
     ];
     final ordered = <HomeFolder>[];
@@ -702,6 +701,10 @@ class AppSettings extends ChangeNotifier {
     }
     return ordered;
   }
+
+  /// The folders shown in the home tab bar, in their saved order.
+  List<HomeFolder> get folders =>
+      [for (final f in allFolders) if (!hiddenFolders.contains(f.id)) f];
 
   static FolderKind _folderKindOf(String id) => switch (id) {
         'all' => FolderKind.all,

@@ -24,6 +24,30 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Restore release keystore from secrets
+        env:
+          KS: ${{ secrets.NEONMESSAGE_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.NEONMESSAGE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NEONMESSAGE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NEONMESSAGE_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KS" ] || missing="$missing NEONMESSAGE_KEYSTORE_BASE64"
+          [ -n "$KS_PASS" ] || missing="$missing NEONMESSAGE_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing NEONMESSAGE_KEY_ALIAS"
+          [ -n "$KEY_PASS" ] || missing="$missing NEONMESSAGE_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing signing secrets:$missing — refusing to build with a fallback key (updates would not install over the last signed release)."
+            exit 1
+          fi
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/neonmessage-release.jks"
+          cat > android/key.properties <<EOF
+          storePassword=$KS_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          storeFile=$RUNNER_TEMP/neonmessage-release.jks
+          EOF
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos || true
 

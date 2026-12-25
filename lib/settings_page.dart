@@ -1656,8 +1656,9 @@ class _SettingsPageState extends State<SettingsPage>
           'text' => t.tabTextOnly,
           _ => t.tabIconAndText,
         };
-    // Combined ordered list (defaults + custom) for reordering.
-    final ordered = s.folders;
+    // Full ordered list (defaults + custom, hidden included) for reordering —
+    // hidden folders keep their position and stay switchable here.
+    final ordered = s.allFolders;
     Widget orderButtons(int index) => Row(mainAxisSize: MainAxisSize.min, children: [
           if (index > 0)
             _orderIcon(Icons.arrow_upward_rounded, () => _moveFolder(index, -1)),
@@ -1699,19 +1700,9 @@ class _SettingsPageState extends State<SettingsPage>
         ],
       ]),
       const SizedBox(height: 18),
+      // Custom folders are edited from the ordered list above; this group
+      // only holds the "add folder" action (no duplicate rows).
       _group(null, dark, [
-        for (var i = 0; i < s.customFolders.length; i++) ...[
-          if (i > 0) _divider(dark),
-          _row(Icons.folder_outlined, s.customFolders[i].name, fg, dark,
-              colors: GlassPalette.violet,
-              trailing: _value(
-                  s.customFolders[i].keywords.length > 0
-                      ? '${s.customFolders[i].keywords.length}'
-                      : '',
-                  dark,
-                  chevron: true),
-              onTap: () => _editCustomFolder(s.customFolders[i])),
-        ],
         _row(Icons.add_rounded, t.addFolder, fg, dark,
             colors: GlassPalette.green,
             trailing: _value('', dark, chevron: true),
@@ -1732,7 +1723,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   /// Moves the folder at [index] by [delta] (-1 up / +1 down) and persists.
   void _moveFolder(int index, int delta) {
-    final ids = [for (final f in s.folders) f.id];
+    final ids = [for (final f in s.allFolders) f.id];
     final j = index + delta;
     if (j < 0 || j >= ids.length) return;
     final moved = ids.removeAt(index);
@@ -1756,8 +1747,8 @@ class _SettingsPageState extends State<SettingsPage>
               value: !s.hiddenFolders.contains(f.id),
               activeThumbColor: Colors.white,
               activeTrackColor: s.accent,
-              onChanged: (v) {
-                if (f.id == 'all') return; // the base tab can't hide
+              // The base "all" tab can never be hidden.
+              onChanged: f.id == 'all' ? null : (v) {
                 setState(() {
                   final next = {...s.hiddenFolders};
                   v ? next.remove(f.id) : next.add(f.id);
