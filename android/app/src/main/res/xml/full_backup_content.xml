@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pre-Android-12 backup rules (android:fullBackupContent). Backup is
+     disabled app-wide; these excludes are defence in depth for the
+     sensitive preference files. -->
+<full-backup-content>
+    <exclude
+        domain="sharedpref"
+        path="neon_pending_sms.xml" />
+    <exclude
+        domain="sharedpref"
+        path="neon_message_scheduled.xml" />
+    <exclude
+        domain="sharedpref"
+        path="neon_mms_dl.xml" />
+</full-backup-content>

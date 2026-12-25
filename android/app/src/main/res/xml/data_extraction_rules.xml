@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ data extraction rules. Backups are disabled app-wide
+     (android:allowBackup="false"), but these rules are defence in depth:
+     even if backup is ever re-enabled, the sensitive preference files
+     (pending SMS queue, scheduled sends, MMS download state) must never
+     leave the device via cloud backup or device-to-device transfer. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude
+            domain="sharedpref"
+            path="neon_pending_sms.xml" />
+        <exclude
+            domain="sharedpref"
+            path="neon_message_scheduled.xml" />
+        <exclude
+            domain="sharedpref"
+            path="neon_mms_dl.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude
+            domain="sharedpref"
+            path="neon_pending_sms.xml" />
+        <exclude
+            domain="sharedpref"
+            path="neon_message_scheduled.xml" />
+        <exclude
+            domain="sharedpref"
+            path="neon_mms_dl.xml" />
+    </device-transfer>
+</data-extraction-rules>

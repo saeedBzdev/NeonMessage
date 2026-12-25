@@ -593,7 +593,8 @@ class _NewMessagePageState extends State<NewMessagePage> {
               dark: dark,
               controller: recipient,
               autofocus: true,
-              keyboardType: TextInputType.phone,
+              // Text keyboard (not phone/numeric): this field searches contacts by
+              // name first, and numbers remain typeable on the default keyboard.
               hint: t.recipientHint,
               prefix: Text(t.to,
                   style: TextStyle(
@@ -870,7 +871,7 @@ class _TrashPageState extends State<TrashPage> {
                                   title: t.deleteForever,
                                   body: t.permanentDeleteConfirm);
                               if (ok && mounted) {
-                                SmsBridge.deleteSms(item.address, item.text);
+                                await NeonStore.deleteTrashItem(item);
                                 store.remove(item);
                                 setState(() {});
                               }

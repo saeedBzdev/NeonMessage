@@ -30,6 +30,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 /**
  * Neon Message — Kotlin Android host.
@@ -45,7 +47,8 @@ import java.security.SecureRandom
  *    calls `request`, which shows the real system dialog here.
  *  - "neon_message/settings": app settings persisted in SharedPreferences
  *    (theme, language, accent, glass intensity, toggles, ...), plus PIN
- *    storage (setPin/verifyPin/hasPin/clearPin — salted SHA-256 hash only,
+ *    storage (setPin/verifyPin/hasPin/clearPin — PBKDF2WithHmacSHA256 hash;
+ *    legacy salted SHA-256 hashes are migrated on first successful login,
  *    never the plain PIN) and pickFont (document picker; the chosen font
  *    file is copied into filesDir/fonts/).
  *  - "neon_message/sms": default-SMS-app role + real SMS data:
@@ -1327,14 +1330,35 @@ class MainActivity : FlutterActivity() {
     // PIN storage (settings channel)
     // ------------------------------------------------------------------
     //
-    // Only a salted SHA-256 hash is stored, under
-    // "pin_hash_<scope>"/"pin_salt_<scope>" in the settings preferences.
-    // The plain PIN is never stored or logged. Scope is "app" or a thread
-    // id (chosen by Dart). The generic settings getAll/set deliberately
-    // hide/refuse these keys (see configureFlutterEngine) so the hash does
-    // not leak into Dart settings state or get overwritten by accident.
+    // Only a password hash is stored, under "pin_hash_<scope>"/
+    // "pin_salt_<scope>" in the settings preferences. The plain PIN is
+    // never stored or logged. Scope is "app" or a thread id (chosen by
+    // Dart). The generic settings getAll/set deliberately hide/refuse
+    // these keys (see configureFlutterEngine) so the hash does not leak
+    // into Dart settings state or get overwritten by accident.
+    //
+    // Hash format: PBKDF2WithHmacSHA256 (PIN_PBKDF2_ITERATIONS rounds,
+    // 16-byte random salt) since the migration; the hash is stored with a
+    // "pbkdf2$" prefix. Legacy hashes (plain salted SHA-256, no prefix)
+    // are still verified and transparently rehashed to PBKDF2 on the
+    // first successful login (see verifyPin) so existing users are not
+    // locked out. Comparisons are constant-time via MessageDigest.isEqual.
 
-    private fun hashPin(salt: ByteArray, pin: String): ByteArray {
+    private val PIN_PBKDF2_ITERATIONS = 310_000
+    private val PIN_HASH_PREFIX = "pbkdf2$"
+
+    private fun hashPinPbkdf2(salt: ByteArray, pin: String): ByteArray {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, PIN_PBKDF2_ITERATIONS, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    /** Legacy single-pass salted SHA-256 (pre-migration format). */
+    private fun hashPinLegacy(salt: ByteArray, pin: String): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(salt)
         return digest.digest(pin.toByteArray(Charsets.UTF_8))
@@ -1352,7 +1376,8 @@ class MainActivity : FlutterActivity() {
                 )
                 .putString(
                     "pin_hash_$scope",
-                    Base64.encodeToString(hashPin(salt, pin), Base64.NO_WRAP)
+                    PIN_HASH_PREFIX + Base64.encodeToString(
+                        hashPinPbkdf2(salt, pin), Base64.NO_WRAP)
                 )
                 .apply()
             true
@@ -1371,10 +1396,38 @@ class MainActivity : FlutterActivity() {
             val saltB64 = prefs.getString("pin_salt_$scope", null) ?: return false
             val hashB64 = prefs.getString("pin_hash_$scope", null) ?: return false
             val salt = Base64.decode(saltB64, Base64.NO_WRAP)
-            val expected = Base64.decode(hashB64, Base64.NO_WRAP)
             // MessageDigest.isEqual compares in constant time for
             // equal-length inputs, so this does not leak how much matched.
-            MessageDigest.isEqual(expected, hashPin(salt, pin))
+            var rehash: Pair<String, String>? = null
+            val ok = if (hashB64.startsWith(PIN_HASH_PREFIX)) {
+                val expected = Base64.decode(
+                    hashB64.substring(PIN_HASH_PREFIX.length), Base64.NO_WRAP)
+                MessageDigest.isEqual(expected, hashPinPbkdf2(salt, pin))
+            } else {
+                // Legacy plain salted SHA-256 (no prefix). Verify against
+                // the old format, then transparently migrate to PBKDF2 on
+                // the first successful login (new salt included) so old
+                // users are not locked out.
+                val expected = Base64.decode(hashB64, Base64.NO_WRAP)
+                val legacyOk = MessageDigest.isEqual(expected, hashPinLegacy(salt, pin))
+                if (legacyOk) {
+                    val newSalt = ByteArray(16)
+                    SecureRandom().nextBytes(newSalt)
+                    rehash = Pair(
+                        Base64.encodeToString(newSalt, Base64.NO_WRAP),
+                        PIN_HASH_PREFIX + Base64.encodeToString(
+                            hashPinPbkdf2(newSalt, pin), Base64.NO_WRAP)
+                    )
+                }
+                legacyOk
+            }
+            if (ok && rehash != null) {
+                prefs.edit()
+                    .putString("pin_salt_$scope", rehash.first)
+                    .putString("pin_hash_$scope", rehash.second)
+                    .apply()
+            }
+            ok
         } catch (e: Exception) {
             false
         }

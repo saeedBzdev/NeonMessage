@@ -86,8 +86,23 @@ internal object SmsNotifier {
         )
     }
 
-    /** Notification id used for [address] (one notification per sender). */
-    fun idFor(address: String): Int = address.hashCode()
+    /** Notification id used for [address] (one notification per sender).
+     *  Colliding hashCode()s of different senders used to merge their
+     *  notifications into one; a small persisted map allocates a stable,
+     *  unique id per sender instead. */
+    fun idFor(context: Context, address: String): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "notifId_" + SmsStore.phoneKey(address)
+        val existing = prefs.getInt(key, -1)
+        if (existing != -1) return existing
+        synchronized(this) {
+            val again = prefs.getInt(key, -1)
+            if (again != -1) return again
+            val id = prefs.getInt("notifIdNext", 1)
+            prefs.edit().putInt(key, id).putInt("notifIdNext", id + 1).apply()
+            return id
+        }
+    }
 
     /** Accent blue (#1E8BFF) used as the notification colour. */
     internal const val ACCENT = 0xFF1E8BFF.toInt()
@@ -157,7 +172,7 @@ internal object SmsNotifier {
             // Actions in every lock-screen mode (0/1/2).
             if (withActions || msgId > 0) {
                 NotificationActionReceiver.addActions(
-                    context, builder, idFor(title), title, msgId, threadId, subId,
+                    context, builder, idFor(context, title), title, msgId, threadId, subId,
                     NotifStrings.forContext(context),
                     // No code on a redacted lock screen mode: the button would
                     // reveal it without unlocking the content.
@@ -212,7 +227,7 @@ internal object SmsNotifier {
             // silent no-op / SecurityException on some builds — swallow it;
             // the message is still in the provider for the UI to show.
             NotificationManagerCompat.from(context)
-                .notify(idFor(title), builder.build())
+                .notify(idFor(context, title), builder.build())
         } catch (e: Exception) {
             // Best effort only.
         }

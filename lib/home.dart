@@ -4,11 +4,12 @@ part of 'main.dart';
 // Home (iOS 26 Messages): glass Settings button · centered title · glass
 // Filter button, optional pinned avatars row, rounded thread cards, and ONE
 // floating glass dock at the bottom: live search pill + compose button.
-// No tab bar: Contacts and Trash live in the filter popup, Settings in the
+// Folder dock (floating glass tab bar) under the header; Contacts and Trash
+// live in the filter popup, Settings in the
 // header button.
 // ---------------------------------------------------------------------------
 
-enum HomeFilter { all, unread, otp, service, spam, archived }
+enum HomeFilter { all, unread, otp, service, spam, archived } // legacy (unused)
 
 class Shell extends StatefulWidget {
   final AppSettings settings;
@@ -41,7 +42,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     });
   }
 
-  HomeFilter filter = HomeFilter.all;
+  /// Active folder tab id (default folders or a user-made folder id).
+  String folderId = 'all';
   String query = '';
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
@@ -394,6 +396,18 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     unawaited(_loadRealThreads());
   }
 
+  Future<void> _openFolderSettings() async {
+    _unfocus();
+    await pushPage<void>(
+        context,
+        (_) => SettingsPage(
+            settings: s, threads: threads, contacts: contacts, section: 'folders'));
+    if (!mounted) return;
+    // A folder rename/hide may invalidate the active tab.
+    if (s.folders.every((f) => f.id != folderId)) folderId = 'all';
+    setState(() {});
+  }
+
   // ---- Filtering ----
 
   bool _isBlocked(SmsThread th) => s.blockedAddresses.contains(th.address);
@@ -403,15 +417,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     return threads.where((th) {
       if (_isBlocked(th)) return false;
       final spam = s.isSpam(th);
-      final searchingAll = q.isNotEmpty && filter == HomeFilter.all;
-      final byFilter = switch (filter) {
-        HomeFilter.all => searchingAll || (!th.archived && !spam),
-        HomeFilter.unread => th.unread > 0 && !spam,
-        HomeFilter.otp => th.category == SmsCategory.otp && !spam,
-        HomeFilter.service => th.category == SmsCategory.service && !spam,
-        HomeFilter.spam => spam,
-        HomeFilter.archived => th.archived,
-      };
+      // Searching with the "All" folder on searches everything.
+      final searchingAll = q.isNotEmpty && folderId == 'all';
+      final byFilter = searchingAll || _folderMatches(folderId, th);
       if (!byFilter) return false;
       if (q.isEmpty) return true;
       // A locked chat is found by name or number only, never by its text.
@@ -424,66 +432,89 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }).toList();
   }
 
-  String _filterLabel(HomeFilter f) {
-    final t = s.t;
-    return switch (f) {
-      HomeFilter.all => t.allMessages,
-      HomeFilter.unread => t.unread,
-      HomeFilter.otp => t.otpCodes,
-      HomeFilter.service => t.serviceMessages,
-      HomeFilter.spam => t.spam,
-      HomeFilter.archived => t.archived,
+  /// True when the thread belongs to the folder tab [id].
+  bool _folderMatches(String id, SmsThread th) {
+    final spam = s.isSpam(th);
+    return switch (id) {
+      'all' => !th.archived && !spam,
+      'unread' => th.unread > 0 && !spam,
+      'otp' => th.category == SmsCategory.otp && !spam,
+      'service' => th.category == SmsCategory.service && !spam,
+      'spam' => spam,
+      'archived' => th.archived,
+      'contacts' => !spam && _isKnownContact(th.address),
+      _ => !spam && _customFolderMatches(id, th),
     };
   }
+
+  /// A thread is a "contact" thread when its number matches a device
+  /// contact (digit-suffix compare, tolerant of +98 / 0 prefixes).
+  bool _isKnownContact(String address) {
+    final digits = address.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 4) return false;
+    return deviceContacts.any((c) {
+      final cd = c.number.replaceAll(RegExp(r'\D'), '');
+      return cd.length >= 4 &&
+          (cd.endsWith(digits) || digits.endsWith(cd));
+    });
+  }
+
+  /// Custom folders match by sender keywords (name or number contains).
+  bool _customFolderMatches(String id, SmsThread th) {
+    final f = s.customFolders.where((f) => f.id == id).toList();
+    if (f.isEmpty) return false;
+    final name = th.displayName.toLowerCase();
+    final addr = th.address;
+    return f.first.keywords.any((k) {
+      final key = k.trim().toLowerCase();
+      return key.isNotEmpty &&
+          (name.contains(key) || addr.contains(key));
+    });
+  }
+
+  /// Live unread badge count for a folder tab.
+  int _folderBadge(String id) => _count((th) => th.unread > 0 && _folderMatches(id, th));
+
+  String _folderLabel(String id) {
+    final t = s.t;
+    if (id.startsWith('custom:')) {
+      for (final f in s.customFolders) {
+        if (f.id == id) return f.name;
+      }
+    }
+    return switch (id) {
+      'all' => t.allMessages,
+      'unread' => t.unread,
+      'otp' => t.otpCodes,
+      'service' => t.serviceMessages,
+      'spam' => t.spam,
+      'archived' => t.archived,
+      'contacts' => t.contacts,
+      _ => t.allMessages,
+    };
+  }
+
+  IconData _folderIcon(String id) => switch (id) {
+        'all' => Icons.chat_bubble_outline_rounded,
+        'unread' => Icons.mark_chat_unread_outlined,
+        'otp' => Icons.key_rounded,
+        'service' => Icons.storefront_outlined,
+        'spam' => Icons.report_gmailerrorred_rounded,
+        'archived' => Icons.archive_outlined,
+        'contacts' => Icons.people_outline_rounded,
+        _ => Icons.folder_outlined,
+      };
 
   int _count(bool Function(SmsThread) test) =>
       threads.where((th) => !_isBlocked(th) && test(th)).length;
 
   void _openFilterMenu() {
     final t = s.t;
-    void pick(HomeFilter f) => setState(() => filter = f);
-    final unreadCount = _count((th) => th.unread > 0 && !s.isSpam(th));
-    final spamCount = _count(s.isSpam);
     showGlassMenu(context, s, anchor: rectOf(_filterKey), items: [
       GlassMenuItem(
-        icon: Icons.chat_bubble_outline_rounded,
-        label: t.allMessages,
-        checked: filter == HomeFilter.all,
-        onTap: () => pick(HomeFilter.all),
-      ),
-      GlassMenuItem(
-        icon: Icons.key_rounded,
-        label: t.otpCodes,
-        checked: filter == HomeFilter.otp,
-        onTap: () => pick(HomeFilter.otp),
-      ),
-      GlassMenuItem(
-        icon: Icons.storefront_outlined,
-        label: t.serviceMessages,
-        checked: filter == HomeFilter.service,
-        onTap: () => pick(HomeFilter.service),
-      ),
-      GlassMenuItem(
-        icon: Icons.report_gmailerrorred_rounded,
-        label: t.spam,
-        trailing: spamCount > 0 ? '$spamCount' : null,
-        checked: filter == HomeFilter.spam,
-        onTap: () => pick(HomeFilter.spam),
-      ),
-      GlassMenuItem(
-        icon: Icons.archive_outlined,
-        label: t.archived,
-        checked: filter == HomeFilter.archived,
-        onTap: () => pick(HomeFilter.archived),
-      ),
-      GlassMenuItem(
-        section: t.filterBy,
-        dividerBefore: true,
-        icon: Icons.mark_chat_unread_outlined,
-        label: t.unread,
-        trailing: unreadCount > 0 ? '$unreadCount' : null,
-        checked: filter == HomeFilter.unread,
-        onTap: () => pick(HomeFilter.unread),
+        icon: Icons.folder_special_rounded,
+        label: t.folders,
+        onTap: _openFolderSettings,
       ),
       GlassMenuItem(
         dividerBefore: true,
@@ -605,8 +636,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               title: t.deleteForever, body: t.permanentDeleteConfirm);
           if (!ok) return;
           final all = await _allMessages(thread);
+          // Delete each message by provider id; matching by body text would
+          // wipe every duplicate of the same message across threads.
           for (final m in all) {
-            await SmsBridge.deleteSms(thread.address, m.text);
+            if (m.mmsId > 0) {
+              await SmsBridge.deleteMms(m.mmsId);
+            } else if (m.id != 0) {
+              final ok = await SmsBridge.deleteSmsId(m.id);
+              if (!ok && m.id > 0) {
+                await SmsBridge.deleteSms(thread.address, m.text);
+              }
+            } else {
+              await SmsBridge.deleteSms(thread.address, m.text);
+            }
           }
           _ChatCache.drop(thread);
           if (!mounted) return;
@@ -634,7 +676,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     final visible = _visible();
-    final showPinnedRow = filter == HomeFilter.all && query.trim().isEmpty;
+    final showPinnedRow = folderId == 'all' && query.trim().isEmpty;
     final pinned = showPinnedRow
         ? visible.where((th) => th.pinned).toList()
         : const <SmsThread>[];
@@ -646,9 +688,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             ...visible.where((th) => !th.pinned),
           ];
     final safeTop = MediaQuery.paddingOf(context).top;
-    // Header band: status bar + 6 + 48 + 4. The list runs edge-to-edge
-    // behind it and behind the dock (no opaque band, no hard cut).
-    final topPad = safeTop + _headerHeight;
+    // Header band: status bar + 6 + 48 + 4, plus the floating folder dock
+    // (6 + 44 + 4) when more than one folder tab is enabled.
+    final folderDock = s.folders.length > 1;
+    final topPad = safeTop +
+        _headerHeight +
+        (folderDock ? _folderDockHeight : 0.0);
     final bottomPad = 74 + MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
@@ -721,16 +766,31 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   static const double _headerHeight = 58; // 6 + 48 + 4
+  static const double _folderDockHeight = 54; // 6 + 44 + 4
 
   Widget _header(bool dark) {
     final t = s.t;
     final fg = Skin.fg(dark);
-    final active = filter != HomeFilter.all;
+    final active = folderId != 'all';
+    final dock = s.folders.length > 1;
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-      child: SizedBox(
-        height: 48,
-        child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 48,
+            child: _headerRow(dark, fg, active, t),
+          ),
+          if (dock) const SizedBox(height: 6),
+          if (dock) _folderDock(dark),
+        ],
+      ),
+    );
+  }
+
+  Widget _headerRow(bool dark, Color fg, bool active, Strings t) {
+    return Row(
           children: [
             GlassCircleButton(
               icon: Icons.settings_outlined,
@@ -745,7 +805,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               child: Center(
                 child: Pressable(
                   onTap: active
-                      ? () => setState(() => filter = HomeFilter.all)
+                      ? () => setState(() => folderId = 'all')
                       : null,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minWidth: 150),
@@ -767,7 +827,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                     fontSize: 17.5,
                                     fontWeight: FontWeight.w800)),
                             if (active)
-                              Text(_filterLabel(filter),
+                              Text(_folderLabel(folderId),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -794,6 +854,80 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               onTap: _openFilterMenu,
             ),
           ],
+        );
+  }
+
+  /// Floating glass dock of folder tabs (Telegram-style), scrolled
+  /// horizontally. Icons with unread badges; the active tab is accent-tinted.
+  Widget _folderDock(bool dark) {
+    final folders = s.folders;
+    final grey = Skin.secondary(dark);
+    Widget tab(HomeFolder f) {
+      final selected = folderId == f.id;
+      final badge = _folderBadge(f.id);
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => folderId = f.id),
+        onLongPress: _openFolderSettings,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: selected
+                ? s.accent.withValues(alpha: 0.18)
+                : Colors.white.withValues(alpha: dark ? 0.06 : 0.35),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(
+                color: selected
+                    ? s.accent.withValues(alpha: 0.55)
+                    : Colors.white.withValues(alpha: dark ? 0.10 : 0.5)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(_folderIcon(f.id),
+                  size: 20,
+                  color: selected ? s.accent : grey),
+              if (badge > 0) ...[
+                const SizedBox(width: 5),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: selected ? s.accent : grey,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text('$badge',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 44,
+      child: GlassChrome(
+        dark: dark,
+        intensity: s.glass,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final f in folders) ...[
+                tab(f),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
         ),
       ),
     );

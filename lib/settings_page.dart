@@ -135,6 +135,7 @@ class _SettingsPageState extends State<SettingsPage>
       'permissions' => t.permissions,
       'about' => t.about,
       'backup' => t.backup,
+      'folders' => t.folders,
       _ => t.settings,
     };
   }
@@ -169,6 +170,7 @@ class _SettingsPageState extends State<SettingsPage>
           'permissions' => _permissions(dark, fg),
           'about' => _about(dark, fg),
           'backup' => _backup(dark, fg),
+          'folders' => _foldersSection(dark, fg),
           _ => _root(dark, fg),
         };
         return ListView(
@@ -268,6 +270,9 @@ class _SettingsPageState extends State<SettingsPage>
         _divider(dark),
         _navRow(Icons.sms_rounded, t.messaging, fg, dark, GlassPalette.green,
             'messaging'),
+        _divider(dark),
+        _navRow(Icons.folder_special_rounded, t.folders, fg, dark,
+            GlassPalette.amber, 'folders'),
       ]),
       const SizedBox(height: 16),
       _group(null, dark, [
@@ -1615,6 +1620,155 @@ class _SettingsPageState extends State<SettingsPage>
         ],
       ),
     );
+  }
+
+  // ---- Folders: tab-bar personalization ----
+
+  String _defaultFolderLabel(String id) {
+    final t = s.t;
+    return switch (id) {
+      'all' => t.allMessages,
+      'unread' => t.unread,
+      'otp' => t.otpCodes,
+      'service' => t.serviceMessages,
+      'spam' => t.spam,
+      'archived' => t.archived,
+      'contacts' => t.contacts,
+      _ => t.allMessages,
+    };
+  }
+
+  IconData _defaultFolderIcon(String id) => switch (id) {
+        'all' => Icons.chat_bubble_outline_rounded,
+        'unread' => Icons.mark_chat_unread_outlined,
+        'otp' => Icons.key_rounded,
+        'service' => Icons.storefront_outlined,
+        'spam' => Icons.report_gmailerrorred_rounded,
+        'archived' => Icons.archive_outlined,
+        'contacts' => Icons.people_outline_rounded,
+        _ => Icons.folder_outlined,
+      };
+
+  List<Widget> _foldersSection(bool dark, Color fg) {
+    final t = s.t;
+    final children = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+        child: Text(t.foldersHint,
+            style:
+                TextStyle(color: Skin.secondary(dark), fontSize: 13, height: 1.5)),
+      ),
+      _group(null, dark, [
+        for (var i = 0; i < AppSettings.defaultFolderIds.length; i++) ...[
+          if (i > 0) _divider(dark),
+          _switchRow(
+              _defaultFolderIcon(AppSettings.defaultFolderIds[i]),
+              _defaultFolderLabel(AppSettings.defaultFolderIds[i]),
+              fg,
+              dark,
+              !s.hiddenFolders.contains(AppSettings.defaultFolderIds[i]),
+              (v) => setState(() {
+                    final next = {...s.hiddenFolders};
+                    if (v) {
+                      next.remove(AppSettings.defaultFolderIds[i]);
+                    } else {
+                      // 'all' can never be hidden (home needs a base tab).
+                      if (AppSettings.defaultFolderIds[i] == 'all') return;
+                      next.add(AppSettings.defaultFolderIds[i]);
+                    }
+                    s.setHiddenFolders(next);
+                  }),
+              GlassPalette.amber),
+        ],
+      ]),
+      const SizedBox(height: 18),
+      _group(null, dark, [
+        for (var i = 0; i < s.customFolders.length; i++) ...[
+          if (i > 0) _divider(dark),
+          _row(Icons.folder_outlined, s.customFolders[i].name, fg, dark,
+              colors: GlassPalette.violet,
+              trailing: _value(
+                  s.customFolders[i].keywords.length > 0
+                      ? '${s.customFolders[i].keywords.length}'
+                      : '',
+                  dark,
+                  chevron: true),
+              onTap: () => _editCustomFolder(s.customFolders[i])),
+        ],
+        _row(Icons.add_rounded, t.addFolder, fg, dark,
+            colors: GlassPalette.green,
+            trailing: _value('', dark, chevron: true),
+            onTap: () => _editCustomFolder(null)),
+      ]),
+    ];
+    return children;
+  }
+
+  /// Add / edit sheet for a user-made folder: name + sender keywords.
+  Future<void> _editCustomFolder(HomeFolder? existing) async {
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final keysCtrl = TextEditingController(text: existing?.keywords.join(', ') ?? '');
+    final saved = await showGlassSheet<bool>(context, builder: (sheetContext, dark) {
+      final fg = Skin.fg(dark);
+      return Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(existing == null ? t.addFolder : t.editFolder,
+                style: TextStyle(
+                    color: fg, fontSize: 16, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 14),
+            glassField(
+                s: s,
+                dark: dark,
+                controller: nameCtrl,
+                hint: t.folderName),
+            const SizedBox(height: 10),
+            glassField(
+                s: s,
+                dark: dark,
+                controller: keysCtrl,
+                hint: t.folderKeywords),
+            const SizedBox(height: 8),
+            Text(t.folderKeywordsHint,
+                style: TextStyle(
+                    color: Skin.secondary(dark), fontSize: 12, height: 1.4)),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                    backgroundColor: s.accent,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999))),
+                onPressed: () => Navigator.of(sheetContext).pop(true),
+                child: Text(t.save,
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ),
+          ],
+        ),
+      );
+    });
+    if (saved != true || !mounted) return;
+    final name = nameCtrl.text.trim();
+    if (name.isEmpty) return;
+    final keywords = keysCtrl.text
+        .split(',')
+        .map((k) => k.trim())
+        .where((k) => k.isNotEmpty)
+        .toList();
+    final next = [...s.customFolders];
+    if (existing == null) {
+      next.add(HomeFolder.custom('custom:${DateTime.now().millisecondsSinceEpoch}', name, keywords));
+    } else {
+      final i = next.indexWhere((f) => f.id == existing.id);
+      if (i >= 0) next[i] = HomeFolder.custom(existing.id, name, keywords);
+    }
+    setState(() => s.setCustomFolders(next));
   }
 
   Widget _switchRow(IconData icon, String label, Color fg, bool dark,

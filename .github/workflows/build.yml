@@ -28,7 +28,7 @@ jobs:
         run: flutter analyze --no-fatal-infos || true
 
       - name: Build release APK (arm64)
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 -PallowDebugSignedRelease=true  # test build: debug-signed until a real keystore is configured
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

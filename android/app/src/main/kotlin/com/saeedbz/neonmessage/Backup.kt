@@ -206,26 +206,54 @@ internal object BackupCodec {
         val parts: Map<String, ByteArray>
     )
 
-    /** Reads a backup zip (part files kept in memory, capped at [maxPartBytes] total). */
-    fun readZip(input: InputStream, maxPartBytes: Long = 512L * 1024 * 1024): Archive {
+    /** Reads a backup zip. Entries are streamed (never a whole-file
+     * readBytes) with a hard cap of [maxEntryBytes] per entry and
+     * [maxPartBytes] total across all part files; entries with absolute
+     * or traversal paths are rejected so a malicious zip cannot escape
+     * the intended layout. */
+    fun readZip(
+        input: InputStream,
+        maxEntryBytes: Long = 32L * 1024 * 1024,
+        maxPartBytes: Long = 512L * 1024 * 1024
+    ): Archive {
         var manifest: JSONObject? = null
         var messages: String? = null
         var settings: String? = null
         val parts = HashMap<String, ByteArray>()
         var total = 0L
+        val buf = ByteArray(64 * 1024)
         ZipInputStream(input).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
                 val name = e.name
-                if (name.contains("..")) continue
-                val bytes = z.readBytes()
+                // Reject absolute paths and any traversal attempt.
+                if (name.startsWith("/") || name.startsWith("\\") ||
+                    name.contains("..") || name.contains('\u0000')) continue
+                // Stream the entry with a per-entry cap; oversized entries
+                // are dropped (an attacker-crafted zip cannot balloon RAM).
+                var size = 0L
+                var truncated = false
+                val out = java.io.ByteArrayOutputStream()
+                while (true) {
+                    val n = z.read(buf)
+                    if (n < 0) break
+                    size += n
+                    if (size > maxEntryBytes) { truncated = true; break }
+                    out.write(buf, 0, n)
+                }
+                val bytes = if (truncated) ByteArray(0) else out.toByteArray()
                 when {
-                    name == "manifest.json" -> manifest = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (x: Exception) { null }
-                    name == "messages.json" -> messages = String(bytes, Charsets.UTF_8)
-                    name == "settings.json" -> settings = String(bytes, Charsets.UTF_8)
+                    name == "manifest.json" && !truncated ->
+                        manifest = try { JSONObject(String(bytes, Charsets.UTF_8)) } catch (x: Exception) { null }
+                    name == "messages.json" && !truncated ->
+                        messages = String(bytes, Charsets.UTF_8)
+                    name == "settings.json" && !truncated ->
+                        settings = String(bytes, Charsets.UTF_8)
                     name.startsWith("parts/") -> {
+                        if (truncated) continue
                         total += bytes.size
-                        if (total <= maxPartBytes) parts[name] = bytes
+                        if (total > maxPartBytes) continue
+                        parts[name] = bytes
                     }
                 }
             }

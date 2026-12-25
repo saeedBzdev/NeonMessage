@@ -263,11 +263,17 @@ internal object SmsStore {
         synchronized(lock) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val seq = prefs.getLong(KEY_SEQ, 0L) + 1
-            prefs.edit().putLong(KEY_SEQ, seq).commit()
-            id = -seq // negative = local id, never clashes with provider _id
             val list = loadLocked(context)
-            list.add(Pending(id, address, body, date, dateSent, subId, type, read, mms, status))
-            saveLocked(context, list)
+            list.add(Pending(-seq, address, body, date, dateSent, subId, type, read, mms, status))
+            // One atomic edit for both the sequence counter and the pending
+            // list (two synchronous commits could interleave with another
+            // writer and lose a message).
+            val a = JSONArray(); list.forEach { a.put(it.toJson()) }
+            prefs.edit()
+                .putLong(KEY_SEQ, seq)
+                .putString(KEY, a.toString())
+                .commit()
+            id = -seq // negative = local id, never clashes with provider _id
         }
         notifyChanged()
         return id

@@ -20,12 +20,12 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Timed (scheduled) SMS: exact alarms + re-arming after reboot.
          Android 12: SCHEDULE_EXACT_ALARM (granted at install).
-         Android 13+: USE_EXACT_ALARM (auto-granted; note Google Play only
-         allows it for alarm/calendar-type apps). Without exact alarms the
-         send may be delayed a few minutes by the system. -->
+         USE_EXACT_ALARM is deliberately NOT declared: Google Play only
+         allows it for alarm/calendar apps; the app falls back to
+         inexact alarms when exact ones are unavailable (send may be
+         delayed a few minutes by the system). -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Deliberately NO android.permission.CAMERA / RECORD_AUDIO: "Take
          photo" uses ACTION_IMAGE_CAPTURE, which is allowed without CAMERA
@@ -36,7 +36,11 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:supportsRtl="true">
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/full_backup_content"
+        android:supportsRtl="true"
+        android:localeConfig="@xml/locales_config">
         <activity
             android:name=".MainActivity"
             android:exported="true"

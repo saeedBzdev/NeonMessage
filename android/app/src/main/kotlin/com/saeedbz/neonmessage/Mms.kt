@@ -224,6 +224,11 @@ internal object MmsPdu {
 internal object MmsSender {
     const val ACTION_MMS_SENT = "com.saeedbz.neonmessage.MMS_SENT"
 
+    /** Monotonic request-code source so concurrent MMS sends never share a
+     *  PendingIntent (a millisecond timestamp collapsed two sends). */
+    private val sendReqCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    fun sendRequestCode(): Int = (sendReqCounter.incrementAndGet() % Int.MAX_VALUE).toInt()
+
     @Volatile var listener: ((token: String, ok: Boolean) -> Unit)? = null
 
     class Result(val ok: Boolean, val error: String? = null)
@@ -396,7 +401,10 @@ internal object MmsSender {
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
         val pi = PendingIntent.getBroadcast(context,
-            (System.currentTimeMillis() and 0x7FFFFFF).toInt(), intent, flags)
+            // Unique per in-flight send: a monotonically increasing counter
+            // (a timestamp collapses when two MMS sends start in the same
+            // millisecond and would silently replace each other's PendingIntent).
+            sendRequestCode(), intent, flags)
         return try {
             manager.sendMultimediaMessage(context, contentUri, null, null, pi)
             Result(true)

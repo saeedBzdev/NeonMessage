@@ -356,6 +356,10 @@ class Strings {
       'حذف نهائيًا؟ لا يمكن التراجع عن هذا.');
   String get messageDeleted =>
       _p('Message deleted', 'پیام حذف شد', 'تم حذف الرسالة');
+  String get deleteFailed => _p(
+      "Couldn't delete the message",
+      'حذف پیام ناموفق بود',
+      'فشل حذف الرسالة');
 
   // ---- Message actions ----
   String get copy => _p('Copy', 'کپی', 'نسخ');
@@ -405,6 +409,25 @@ class Strings {
   String get serviceMessages =>
       _p('Service & banks', 'خدماتی و بانکی', 'الخدمات والبنوك');
   String get filterBy => _p('Filter by', 'فیلتر بر اساس', 'التصفية حسب');
+  String get folders => _p('Folders', 'پوشه‌ها', 'المجلدات');
+  String get foldersHint => _p(
+      'Choose which folders appear in the home tab bar. Long-press a tab to open these settings.',
+      'انتخاب کنید کدام پوشه‌ها در نوار بالای صفحه اصلی باشند. برای باز کردن این تنظیمات، روی یک پوشه نگه دارید.',
+      'اختر المجلدات التي تظهر في شريط الصفحة الرئيسية. اضغط مطولاً على مجلد لفتح هذه الإعدادات.');
+  String get addFolder =>
+      _p('Add folder', 'افزودن پوشه', 'إضافة مجلد');
+  String get editFolder =>
+      _p('Edit folder', 'ویرایش پوشه', 'تعديل المجلد');
+  String get folderName =>
+      _p('Folder name', 'نام پوشه', 'اسم المجلد');
+  String get folderKeywords => _p(
+      'Sender keywords (comma-separated)',
+      'کلمات کلیدی فرستنده (با کاما جدا شود)',
+      'كلمات مفتاحية للمرسل (مفصولة بفواصل)');
+  String get folderKeywordsHint => _p(
+      "Messages whose sender name or number contains any keyword land in this folder.",
+      'پیام‌هایی که نام یا شماره فرستنده‌شان یکی از این کلمات را داشته باشند وارد این پوشه می‌شوند.',
+      'الرسائل التي يحتوي اسم المرسل أو رقمه على أي كلمة مفتاحية تدخل هذا المجلد.');
   String get searchShort => _p('Search', 'جستجو', 'بحث');
   String get markRead =>
       _p('Mark as read', 'علامت خوانده‌شده', 'تعليم كمقروءة');
@@ -529,8 +552,8 @@ class Strings {
       'پشتیبان‌گیری از پیام‌ها', 'نسخ الرسائل احتياطيًا');
   String get backupImport => _p('Restore from backup',
       'بازیابی از پشتیبان', 'الاستعادة من نسخة احتياطية');
-  String get backupHint => _p('All SMS and MMS (with pictures and audio) plus your settings go into one .zip file you choose. Works offline — nothing is uploaded. PINs are never included.',
-      'همه پیامک‌ها و MMSها (با عکس و صدا) و تنظیمات شما در یک فایل ‎.zip‎ که خودتان انتخاب می‌کنید ذخیره می‌شود. آفلاین کار می‌کند و چیزی آپلود نمی‌شود. رمزهای قفل هرگز ذخیره نمی‌شوند.', 'تُحفظ كل رسائل SMS وMMS (مع الصور والصوت) وإعداداتك في ملف ‎.zip‎ واحد تختاره. يعمل دون إنترنت ولا يُرفع شيء. لا تُضمَّن رموز PIN أبدًا.');
+  String get backupHint => _p('All SMS and MMS (with pictures and audio) plus your settings go into one .zip file you choose. Works offline — nothing is uploaded. PINs are never included. ⚠ Warning / هشدار: the backup file is NOT encrypted — anyone with the file can read your messages. Store it somewhere safe. / فایل پشتیبان رمزنگاری نمی‌شود؛ هرکس فایل را داشته باشد می‌تواند پیام‌هایتان را بخواند. آن را در جای امن نگه دارید.',
+      'همه پیامک‌ها و MMSها (با عکس و صدا) و تنظیمات شما در یک فایل ‎.zip‎ که خودتان انتخاب می‌کنید ذخیره می‌شود. آفلاین کار می‌کند و چیزی آپلود نمی‌شود. رمزهای قفل هرگز ذخیره نمی‌شوند. ⚠ هشدار: فایل پشتیبان رمزنگاری نمی‌شود؛ هرکس فایل را داشته باشد می‌تواند پیام‌هایتان را بخواند. آن را در جای امن نگه دارید.', 'تُحفظ كل رسائل SMS وMMS (مع الصور والصوت) وإعداداتك في ملف ‎.zip‎ واحد تختاره. يعمل دون إنترنت ولا يُرفع شيء. لا تُضمَّن رموز PIN أبدًا. ⚠ تحذير: ملف النسخة الاحتياطية غير مُشفَّر؛ من يملك الملف يستطيع قراءة رسائلك. احفظه في مكان آمن.');
   String get backupReading => _p('Reading messages…',
       'در حال خواندن پیام‌ها…', 'جارٍ قراءة الرسائل…');
   String get backupWriting => _p('Writing backup file…',

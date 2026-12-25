@@ -292,17 +292,24 @@ class SmsBridge {
   }
 
   /// Permanently deletes matching SMS from the provider (default app only).
-  static Future<void> deleteSms(String address, String body) async {
+  static Future<bool> deleteSms(String address, String body) async {
     try {
-      await _bridge.invokeMethod('deleteSms', {'address': address, 'body': body});
-    } catch (_) {}
+      return await _bridge.invokeMethod<bool>(
+              'deleteSms', {'address': address, 'body': body}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Deletes one SMS row by provider id (or negative fallback id).
-  static Future<void> deleteSmsId(int id) async {
+  static Future<bool> deleteSmsId(int id) async {
     try {
-      await _bridge.invokeMethod('deleteSmsId', {'id': id});
-    } catch (_) {}
+      return await _bridge.invokeMethod<bool>('deleteSmsId', {'id': id}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// True when Neon Message currently holds the default SMS app role.
@@ -654,6 +661,44 @@ class AppSettings extends ChangeNotifier {
   Set<String> archivedAddresses = {};
   Set<String> mutedAddresses = {};
   Set<String> spamAddresses = {};
+  /// Folder tab personalization: hidden default folder ids and user-made
+  /// folders (Telegram-style tabs on the home screen).
+  Set<String> hiddenFolders = {};
+  List<HomeFolder> customFolders = [];
+  static const defaultFolderIds = [
+    'all',
+    'unread',
+    'otp',
+    'service',
+    'spam',
+    'archived',
+    'contacts',
+  ];
+
+  /// The folders shown in the home tab bar, in order.
+  List<HomeFolder> get folders => [
+        for (final id in defaultFolderIds)
+          if (!hiddenFolders.contains(id))
+            HomeFolder(_folderKindOf(id), id: id),
+        ...customFolders,
+      ];
+
+  static FolderKind _folderKindOf(String id) => switch (id) {
+        'all' => FolderKind.all,
+        'unread' => FolderKind.unread,
+        'otp' => FolderKind.otp,
+        'service' => FolderKind.service,
+        'spam' => FolderKind.spam,
+        'archived' => FolderKind.archived,
+        'contacts' => FolderKind.contacts,
+        _ => FolderKind.custom,
+      };
+
+  void setHiddenFolders(Set<String> v) => _set(
+      'hiddenFolders', jsonEncode(v.toList()), () => hiddenFolders = v);
+
+  void setCustomFolders(List<HomeFolder> v) => _set('customFolders',
+      jsonEncode([for (final f in v) f.toJson()]), () => customFolders = v);
   /// Per-conversation wallpaper (keyed by address like the flags above):
   /// address -> {id, path}. A missing entry means "use the app wallpaper".
   Map<String, ({String id, String path})> chatWallpapers = {};
@@ -782,6 +827,8 @@ class AppSettings extends ChangeNotifier {
     archivedAddresses = _decodeSet(m['archivedAddresses']);
     mutedAddresses = _decodeSet(m['mutedAddresses']);
     spamAddresses = _decodeSet(m['spamAddresses']);
+    hiddenFolders = _decodeSet(m['hiddenFolders']);
+    customFolders = decodeCustomFolders(m['customFolders']);
     chatWallpapers = _decodeChatWallpapers(m['chatWallpapers']);
     GlassIcon.theme = iconTheme;
     GlassIcon.scale = iconScale;
@@ -1099,6 +1146,54 @@ class AppSettings extends ChangeNotifier {
 // Persisted as JSON in SharedPreferences through the settings channel.
 // ---------------------------------------------------------------------------
 
+/// Home screen folder tabs (Telegram-style). Default folders have fixed ids
+/// ('all','unread','otp','service','spam','archived','contacts'); user-made
+/// folders are [FolderKind.custom] with a name and sender keywords.
+enum FolderKind { all, unread, otp, service, spam, archived, contacts, custom }
+
+class HomeFolder {
+  final FolderKind kind;
+  final String id;
+  final String name; // custom folders only (empty for defaults)
+  final List<String> keywords; // custom: match sender name / number
+
+  const HomeFolder(this.kind, {required this.id, this.name = '', this.keywords = const []});
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'name': name,
+        'keywords': keywords,
+      };
+
+  factory HomeFolder.custom(String id, String name, List<String> keywords) =>
+      HomeFolder(FolderKind.custom, id: id, name: name, keywords: keywords);
+
+  static HomeFolder? fromJson(Map<String, Object?> m) {
+    final id = '${m['id'] ?? ''}';
+    if (id.isEmpty) return null;
+    return HomeFolder.custom(
+        id,
+        '${m['name'] ?? ''}',
+        [
+          for (final k in (m['keywords'] as List? ?? const [])) '$k',
+        ]);
+  }
+}
+
+/// Decodes the persisted custom-folder list (JSON string or list, tolerant).
+List<HomeFolder> decodeCustomFolders(Object? raw) {
+  final list = raw is String && raw.isNotEmpty
+      ? (jsonDecode(raw) as List? ?? const [])
+      : (raw is List ? raw : const []);
+  return [
+    for (final e in list)
+      if (e is Map)
+        if (HomeFolder.fromJson(e.map((k, v) => MapEntry(k.toString(), v)))
+            case final HomeFolder f)
+          f,
+  ];
+}
+
 class TrashItem {
   final String threadId;
   final String name;
@@ -1107,6 +1202,8 @@ class TrashItem {
   final bool mine;
   final String time;
   final int deletedAt;
+  final int smsId; // provider SMS _id (>0), negative store id, 0 unknown
+  final int mmsId; // provider MMS _id, 0 for SMS
   const TrashItem(
       {required this.threadId,
       required this.name,
@@ -1114,7 +1211,9 @@ class TrashItem {
       required this.text,
       required this.mine,
       required this.time,
-      required this.deletedAt});
+      required this.deletedAt,
+      this.smsId = 0,
+      this.mmsId = 0});
   Map<String, Object?> toJson() => {
         'threadId': threadId,
         'name': name,
@@ -1123,6 +1222,8 @@ class TrashItem {
         'mine': mine,
         'time': time,
         'deletedAt': deletedAt,
+        'smsId': smsId,
+        'mmsId': mmsId,
       };
   factory TrashItem.fromJson(Map<String, Object?> m) => TrashItem(
         threadId: '${m['threadId'] ?? ''}',
@@ -1132,6 +1233,8 @@ class TrashItem {
         mine: m['mine'] == true,
         time: '${m['time'] ?? ''}',
         deletedAt: (m['deletedAt'] as num?)?.toInt() ?? 0,
+        smsId: (m['smsId'] as num?)?.toInt() ?? 0,
+        mmsId: (m['mmsId'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -1171,8 +1274,22 @@ class NeonStore extends ChangeNotifier {
           mine: message.mine,
           time: message.time,
           deletedAt: DateTime.now().millisecondsSinceEpoch,
+          smsId: message.id,
+          mmsId: message.mmsId,
         ));
     _persist();
+  }
+
+  /// Permanently deletes a trash item from the provider, matched by provider
+  /// id when available (never by body text, which would delete every
+  /// duplicate of the same message), falling back to address+body otherwise.
+  static Future<bool> deleteTrashItem(TrashItem item) async {
+    if (item.mmsId > 0) return SmsBridge.deleteMms(item.mmsId);
+    if (item.smsId != 0) {
+      final ok = await SmsBridge.deleteSmsId(item.smsId);
+      if (ok || item.smsId > 0) return ok;
+    }
+    return SmsBridge.deleteSms(item.address, item.text);
   }
 
   void remove(TrashItem item) {
@@ -1180,9 +1297,9 @@ class NeonStore extends ChangeNotifier {
     _persist();
   }
 
-  void clear() {
+  void clear() async {
     for (final item in trash) {
-      SmsBridge.deleteSms(item.address, item.text);
+      await NeonStore.deleteTrashItem(item);
     }
     trash = [];
     _persist();
@@ -1603,7 +1720,8 @@ class _NeonMessageAppState extends State<NeonMessageApp> {
                   : settings.language),
           supportedLocales: const [
             Locale('fa'), Locale('en'), Locale('ar'), Locale('tr'),
-            Locale('ur'), Locale('ru'), Locale('de'), Locale('fr'),
+            Locale('ur'), Locale('ps'), Locale('ku'),
+            Locale('ru'), Locale('de'), Locale('fr'),
           ],
           builder: (context, child) => Listener(
             behavior: HitTestBehavior.translucent,

@@ -198,7 +198,11 @@ internal object MmsDownloader {
         }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-        val pi = PendingIntent.getBroadcast(context, ("dl$id").hashCode(), intent, flags)
+        val pi = PendingIntent.getBroadcast(context,
+            // Unique per message, in a space disjoint from the retry-alarm
+            // request codes (rt*). String hashCode() collisions merged the
+            // PendingIntents of different messages.
+            (id and 0x3FFFFFFFL).toInt(), intent, flags)
         return try {
             manager.downloadMultimediaMessage(context, loc, uri, null, pi)
             true
@@ -226,7 +230,9 @@ internal object MmsDownloader {
             val i = Intent(context, MmsDownloadReceiver::class.java).apply {
                 action = ACTION_RETRY; putExtra("row", id)
             }
-            val pi = PendingIntent.getBroadcast(context, ("rt$id").hashCode(), i,
+            val pi = PendingIntent.getBroadcast(context,
+                // Retry-alarm space: high bit region, disjoint from downloads.
+                ((id and 0x3FFFFFFFL) + 0x40000000L).toInt(), i,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, pi)
         } catch (e: Exception) {}

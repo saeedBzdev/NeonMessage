@@ -29,10 +29,43 @@ android {
 
     buildTypes {
         release {
-            // Demo signing with the debug key so `flutter build apk --release`
-            // works out of the box. Replace with Saeed's own keystore for a
-            // real release.
-            signingConfig = signingConfigs.getByName("debug")
+            // Release builds must be signed with a real keystore via
+            // key.properties (key.store / key.store.password /
+            // key.alias / key.alias.password at the project root). We never
+            // fall back to the debug key for release: that would publish an
+            // app anyone can re-sign with the public debug keystore.
+            //
+            // Explicit escape hatch for local smoke-testing only:
+            //   ./gradlew assembleRelease -PallowDebugSignedRelease
+            // signs release with the debug key (never use it for publishing).
+            if (project.hasProperty("allowDebugSignedRelease")) {
+                signingConfig = signingConfigs.getByName("debug")
+            } else {
+                val keystorePropsFile = rootProject.file("key.properties")
+                if (!keystorePropsFile.exists()) {
+                    throw GradleException(
+                        "Release build needs signing credentials: create key.properties " +
+                            "(key.store, key.store.password, key.alias, key.alias.password) " +
+                            "at the project root, or pass -PallowDebugSignedRelease to " +
+                            "sign with the debug key for local testing only."
+                    )
+                }
+                val keystoreProps = java.util.Properties().apply {
+                    keystorePropsFile.inputStream().use { load(it) }
+                }
+                fun prop(name: String): String =
+                    keystoreProps.getProperty(name)
+                        ?: throw GradleException("key.properties is missing '$name'")
+                signingConfigs {
+                    create("upload") {
+                        storeFile = file(prop("key.store"))
+                        storePassword = prop("key.store.password")
+                        keyAlias = prop("key.alias")
+                        keyPassword = prop("key.alias.password")
+                    }
+                }
+                signingConfig = signingConfigs.getByName("upload")
+            }
         }
     }
 }

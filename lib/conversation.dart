@@ -2043,10 +2043,22 @@ class _ConversationPageState extends State<ConversationPage> {
           final ok = await showGlassConfirm(context, s,
               title: t.deleteForever, body: t.permanentDeleteConfirm);
           if (!ok) return;
+          // Delete by provider id, never by body text: matching by text
+          // deletes every duplicate of the same message at once.
+          var deleted = false;
           if (m.mmsId > 0) {
-            await SmsBridge.deleteMms(m.mmsId);
+            deleted = await SmsBridge.deleteMms(m.mmsId);
+          } else if (m.id != 0) {
+            deleted = await SmsBridge.deleteSmsId(m.id);
+            if (!deleted && m.id > 0) {
+              deleted = await SmsBridge.deleteSms(thread.address, m.text);
+            }
           } else {
-            await SmsBridge.deleteSms(thread.address, m.text);
+            deleted = await SmsBridge.deleteSms(thread.address, m.text);
+          }
+          if (!deleted) {
+            if (mounted) _toast(context, t.deleteFailed);
+            return;
           }
           if (mounted) setState(() => thread.messages.remove(m));
         },
