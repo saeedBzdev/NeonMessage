@@ -1706,6 +1706,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   /// Add / edit sheet for a user-made folder: name + sender keywords.
   Future<void> _editCustomFolder(HomeFolder? existing) async {
+    final t = s.t;
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final keysCtrl = TextEditingController(text: existing?.keywords.join(', ') ?? '');
     final saved = await showGlassSheet<bool>(context, builder: (sheetContext, dark) {
@@ -1724,13 +1725,15 @@ class _SettingsPageState extends State<SettingsPage>
                 s: s,
                 dark: dark,
                 controller: nameCtrl,
-                hint: t.folderName),
+                hint: t.folderName,
+                onChanged: (_) {}),
             const SizedBox(height: 10),
             glassField(
                 s: s,
                 dark: dark,
                 controller: keysCtrl,
-                hint: t.folderKeywords),
+                hint: t.folderKeywords,
+                onChanged: (_) {}),
             const SizedBox(height: 8),
             Text(t.folderKeywordsHint,
                 style: TextStyle(
