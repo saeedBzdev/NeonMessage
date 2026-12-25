@@ -64,6 +64,10 @@ android {
                         storePassword = prop("key.store.password")
                         keyAlias = prop("key.alias")
                         keyPassword = prop("key.alias.password")
+                        // PKCS12 keystores (e.g. the committed test-release.p12)
+                        // need an explicit storeType; JKS auto-detects.
+                        val storeTypeProp = keystoreProps.getProperty("key.store.type")
+                        if (storeTypeProp != null) storeType = storeTypeProp
                     }
                 }
                 signingConfig = signingConfigs.getByName("upload")
