@@ -428,6 +428,12 @@ class Strings {
       "Messages whose sender name or number contains any keyword land in this folder.",
       'پیام‌هایی که نام یا شماره فرستنده‌شان یکی از این کلمات را داشته باشند وارد این پوشه می‌شوند.',
       'الرسائل التي يحتوي اسم المرسل أو رقمه على أي كلمة مفتاحية تدخل هذا المجلد.');
+  String get tabStyle =>
+      _p('Tab style', 'سبک تب‌ها', 'نمط علامات التبويب');
+  String get tabIconOnly => _p('Icon only', 'فقط آیکون', 'أيقونة فقط');
+  String get tabTextOnly => _p('Text only', 'فقط متن', 'نص فقط');
+  String get tabIconAndText =>
+      _p('Icon & text', 'آیکون و متن', 'أيقونة ونص');
   String get searchShort => _p('Search', 'جستجو', 'بحث');
   String get markRead =>
       _p('Mark as read', 'علامت خوانده‌شده', 'تعليم كمقروءة');

@@ -1651,6 +1651,19 @@ class _SettingsPageState extends State<SettingsPage>
 
   List<Widget> _foldersSection(bool dark, Color fg) {
     final t = s.t;
+    String styleLabel(String v) => switch (v) {
+          'icon' => t.tabIconOnly,
+          'text' => t.tabTextOnly,
+          _ => t.tabIconAndText,
+        };
+    // Combined ordered list (defaults + custom) for reordering.
+    final ordered = s.folders;
+    Widget orderButtons(int index) => Row(mainAxisSize: MainAxisSize.min, children: [
+          if (index > 0)
+            _orderIcon(Icons.arrow_upward_rounded, () => _moveFolder(index, -1)),
+          if (index < ordered.length - 1)
+            _orderIcon(Icons.arrow_downward_rounded, () => _moveFolder(index, 1)),
+        ]);
     final children = <Widget>[
       Padding(
         padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
@@ -1659,26 +1672,30 @@ class _SettingsPageState extends State<SettingsPage>
                 TextStyle(color: Skin.secondary(dark), fontSize: 13, height: 1.5)),
       ),
       _group(null, dark, [
-        for (var i = 0; i < AppSettings.defaultFolderIds.length; i++) ...[
+        for (var i = 0; i < ordered.length; i++) ...[
           if (i > 0) _divider(dark),
-          _switchRow(
-              _defaultFolderIcon(AppSettings.defaultFolderIds[i]),
-              _defaultFolderLabel(AppSettings.defaultFolderIds[i]),
+          _folderOrderRow(ordered[i], fg, dark, orderButtons(i)),
+        ],
+      ]),
+      const SizedBox(height: 16),
+      _group(t.tabStyle, dark, [
+        for (final v in const ['icon', 'text', 'both']) ...[
+          if (v != 'icon') _divider(dark),
+          _row(
+              v == 'icon'
+                  ? Icons.app_registration_rounded
+                  : v == 'text'
+                      ? Icons.notes_rounded
+                      : Icons.style_rounded,
+              styleLabel(v),
               fg,
               dark,
-              !s.hiddenFolders.contains(AppSettings.defaultFolderIds[i]),
-              (v) => setState(() {
-                    final next = {...s.hiddenFolders};
-                    if (v) {
-                      next.remove(AppSettings.defaultFolderIds[i]);
-                    } else {
-                      // 'all' can never be hidden (home needs a base tab).
-                      if (AppSettings.defaultFolderIds[i] == 'all') return;
-                      next.add(AppSettings.defaultFolderIds[i]);
-                    }
-                    s.setHiddenFolders(next);
-                  }),
-              GlassPalette.amber),
+              colors: GlassPalette.cyan,
+              trailing: s.folderTabStyle == v
+                  ? Icon(Icons.check_rounded,
+                      color: s.accent, size: 20)
+                  : const SizedBox.shrink(),
+              onTap: () => setState(() => s.setFolderTabStyle(v))),
         ],
       ]),
       const SizedBox(height: 18),
@@ -1702,6 +1719,56 @@ class _SettingsPageState extends State<SettingsPage>
       ]),
     ];
     return children;
+  }
+
+  Widget _orderIcon(IconData icon, VoidCallback onTap) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(icon, size: 19, color: Skin.secondary(Theme.of(context).brightness == Brightness.dark)),
+        ),
+      );
+
+  /// Moves the folder at [index] by [delta] (-1 up / +1 down) and persists.
+  void _moveFolder(int index, int delta) {
+    final ids = [for (final f in s.folders) f.id];
+    final j = index + delta;
+    if (j < 0 || j >= ids.length) return;
+    final moved = ids.removeAt(index);
+    ids.insert(j, moved);
+    setState(() => s.setFolderOrder(ids));
+  }
+
+  /// One row of the folder tab bar order list: icon + label + visibility
+  /// switch (default folders) or edit tap (custom) + order buttons.
+  Widget _folderOrderRow(HomeFolder f, Color fg, bool dark, Widget order) {
+    final isDefault = f.kind != FolderKind.custom;
+    return _row(
+        _defaultFolderIcon(f.id),
+        isDefault ? _defaultFolderLabel(f.id) : f.name,
+        fg,
+        dark,
+        colors: isDefault ? GlassPalette.amber : GlassPalette.violet,
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (isDefault)
+            Switch(
+              value: !s.hiddenFolders.contains(f.id),
+              activeThumbColor: Colors.white,
+              activeTrackColor: s.accent,
+              onChanged: (v) {
+                if (f.id == 'all') return; // the base tab can't hide
+                setState(() {
+                  final next = {...s.hiddenFolders};
+                  v ? next.remove(f.id) : next.add(f.id);
+                  s.setHiddenFolders(next);
+                });
+              },
+            ),
+          const SizedBox(width: 2),
+          order,
+        ]),
+        onTap: isDefault ? null : () => _editCustomFolder(f));
   }
 
   /// Add / edit sheet for a user-made folder: name + sender keywords.

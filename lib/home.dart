@@ -858,13 +858,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 
   /// Floating glass dock of folder tabs (Telegram-style), scrolled
-  /// horizontally. Icons with unread badges; the active tab is accent-tinted.
+  /// horizontally. Content follows [AppSettings.folderTabStyle]:
+  /// icon only, text only, or icon+text; active tab is accent-tinted.
   Widget _folderDock(bool dark) {
     final folders = s.folders;
     final grey = Skin.secondary(dark);
+    final style = s.folderTabStyle;
     Widget tab(HomeFolder f) {
       final selected = folderId == f.id;
       final badge = _folderBadge(f.id);
+      final label = _folderLabel(f.id);
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => setState(() => folderId = f.id),
@@ -872,13 +875,14 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
+          height: 36,
+          padding: EdgeInsets.symmetric(
+              horizontal: style == 'icon' ? 14 : 12),
           decoration: BoxDecoration(
             color: selected
                 ? s.accent.withValues(alpha: 0.18)
                 : Colors.white.withValues(alpha: dark ? 0.06 : 0.35),
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
                 color: selected
                     ? s.accent.withValues(alpha: 0.55)
@@ -887,11 +891,22 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(_folderIcon(f.id),
-                  size: 20,
-                  color: selected ? s.accent : grey),
+              if (style != 'text') ...[
+                Icon(_folderIcon(f.id),
+                    size: 20,
+                    color: selected ? s.accent : grey),
+                if (style == 'both') const SizedBox(width: 6),
+              ],
+              if (style != 'icon')
+                Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? s.accent : grey)),
               if (badge > 0) ...[
-                const SizedBox(width: 5),
+                SizedBox(width: style == 'icon' ? 5 : 6),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -902,7 +917,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   child: Text('$badge',
                       style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 11,
+                          fontSize: 10.5,
                           fontWeight: FontWeight.w800)),
                 ),
               ],

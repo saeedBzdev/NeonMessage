@@ -665,6 +665,11 @@ class AppSettings extends ChangeNotifier {
   /// folders (Telegram-style tabs on the home screen).
   Set<String> hiddenFolders = {};
   List<HomeFolder> customFolders = [];
+  /// Explicit folder tab order (ids). Ids not listed keep their default
+  /// position after the ordered ones.
+  List<String> folderOrder = [];
+  /// Folder tab content: 'icon' | 'text' | 'both'.
+  String folderTabStyle = 'both';
   static const defaultFolderIds = [
     'all',
     'unread',
@@ -675,13 +680,28 @@ class AppSettings extends ChangeNotifier {
     'contacts',
   ];
 
-  /// The folders shown in the home tab bar, in order.
-  List<HomeFolder> get folders => [
-        for (final id in defaultFolderIds)
-          if (!hiddenFolders.contains(id))
-            HomeFolder(_folderKindOf(id), id: id),
-        ...customFolders,
-      ];
+  /// The folders shown in the home tab bar, in their saved order.
+  List<HomeFolder> get folders {
+    final all = [
+      for (final id in defaultFolderIds)
+        if (!hiddenFolders.contains(id))
+          HomeFolder(_folderKindOf(id), id: id),
+      ...customFolders,
+    ];
+    final ordered = <HomeFolder>[];
+    for (final id in folderOrder) {
+      for (final f in all) {
+        if (f.id == id && !ordered.contains(f)) {
+          ordered.add(f);
+          break;
+        }
+      }
+    }
+    for (final f in all) {
+      if (!ordered.contains(f)) ordered.add(f);
+    }
+    return ordered;
+  }
 
   static FolderKind _folderKindOf(String id) => switch (id) {
         'all' => FolderKind.all,
@@ -696,6 +716,12 @@ class AppSettings extends ChangeNotifier {
 
   void setHiddenFolders(Set<String> v) => _set(
       'hiddenFolders', jsonEncode(v.toList()), () => hiddenFolders = v);
+
+  void setFolderOrder(List<String> v) =>
+      _set('folderOrder', jsonEncode(v), () => folderOrder = v);
+
+  void setFolderTabStyle(String v) =>
+      _set('folderTabStyle', v, () => folderTabStyle = v);
 
   void setCustomFolders(List<HomeFolder> v) => _set('customFolders',
       jsonEncode([for (final f in v) f.toJson()]), () => customFolders = v);
@@ -828,6 +854,14 @@ class AppSettings extends ChangeNotifier {
     mutedAddresses = _decodeSet(m['mutedAddresses']);
     spamAddresses = _decodeSet(m['spamAddresses']);
     hiddenFolders = _decodeSet(m['hiddenFolders']);
+    folderOrder = [
+      for (final e in (m['folderOrder'] is String
+              ? (jsonDecode(m['folderOrder'] as String) as List? ?? const [])
+              : (m['folderOrder'] as List? ?? const [])))
+        if (defaultFolderIds.contains('$e') || '$e'.startsWith('custom:'))
+          '$e'
+    ];
+    folderTabStyle = (m['folderTabStyle'] as String?) ?? folderTabStyle;
     customFolders = decodeCustomFolders(m['customFolders']);
     chatWallpapers = _decodeChatWallpapers(m['chatWallpapers']);
     GlassIcon.theme = iconTheme;
